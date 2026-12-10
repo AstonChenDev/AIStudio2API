@@ -1778,6 +1778,10 @@ func (admin *runtimeAdmin) UpdateRuntimeConfig(_ context.Context, value api.Runt
 	if value.AdminPassword != nil {
 		password = *value.AdminPassword
 	}
+	disableRequestQueue := saved.DisableRequestQueue
+	if value.DisableRequestQueue != nil {
+		disableRequestQueue = *value.DisableRequestQueue
+	}
 	initTimeout, err := time.ParseDuration(value.InitTimeout)
 	if err != nil {
 		return api.RuntimeConfig{}, invalidConfigError(fmt.Errorf("INIT_TIMEOUT 无效: %w", err))
@@ -1806,6 +1810,7 @@ func (admin *runtimeAdmin) UpdateRuntimeConfig(_ context.Context, value api.Runt
 		WarmWorkerLimit: value.WarmWorkerLimit, MaxActiveWorkers: value.MaxActiveWorkers,
 		WarmStartupConcurrency: value.WarmStartupConcurrency,
 		PerAccountConcurrency:  value.PerAccountConcurrency,
+		DisableRequestQueue:    disableRequestQueue,
 		RoutingStrategy:        value.RoutingStrategy,
 		AccountOrder:           strings.TrimSpace(value.AccountOrder),
 		MaxAccountSwitches:     value.MaxAccountSwitches,
@@ -2166,6 +2171,7 @@ func runtimeConfigDTO(cfg config.Config) api.RuntimeConfig {
 		WarmWorkerLimit: cfg.WarmWorkerLimit, MaxActiveWorkers: cfg.MaxActiveWorkers,
 		WarmStartupConcurrency: cfg.WarmStartupConcurrency,
 		PerAccountConcurrency:  cfg.PerAccountConcurrency,
+		DisableRequestQueue:    new(cfg.DisableRequestQueue),
 		RoutingStrategy:        cfg.RoutingStrategy,
 		AccountOrder:           cfg.AccountOrder,
 		MaxAccountSwitches:     cfg.MaxAccountSwitches,

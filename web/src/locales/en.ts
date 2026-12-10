@@ -559,6 +559,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.maxActiveWorkers': 'Peak worker limit',
   'settings.warmStartupConcurrency': 'Camoufox startup concurrency',
   'settings.perAccountConcurrency': 'Concurrent requests per account',
+  'settings.disableRequestQueue': 'Disable request queue',
+  'settings.disableRequestQueueHelp':
+    'Return HTTP 503 immediately when the requested model has no available account slot.',
   'settings.routingStrategy': 'Account selection strategy',
   'settings.routingRoundRobin': 'Round robin',
   'settings.accountOrder': 'Account order',

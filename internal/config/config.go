@@ -49,6 +49,7 @@ var configFields = []configField{
 	intField("MAX_ACTIVE_WORKERS", func(c *Config) *int { return &c.MaxActiveWorkers }),
 	intField("WARM_STARTUP_CONCURRENCY", func(c *Config) *int { return &c.WarmStartupConcurrency }),
 	intField("PER_ACCOUNT_CONCURRENCY", func(c *Config) *int { return &c.PerAccountConcurrency }),
+	boolField("DISABLE_REQUEST_QUEUE", func(c *Config) *bool { return &c.DisableRequestQueue }),
 	textField("ROUTING_STRATEGY", func(c *Config) *string { return &c.RoutingStrategy }, strings.TrimSpace),
 	textField("ACCOUNT_ORDER", func(c *Config) *string { return &c.AccountOrder }, strings.TrimSpace),
 	{
@@ -211,6 +212,7 @@ type Config struct {
 	MaxActiveWorkers       int
 	WarmStartupConcurrency int
 	PerAccountConcurrency  int
+	DisableRequestQueue    bool
 	RoutingStrategy        string
 	AccountOrder           string
 	MaxAccountSwitches     int

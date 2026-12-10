@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"sync"
+
+	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
 )
 
 // startupLimiter 限制同时启动的 Worker 数，上限可在运行中调整
@@ -37,6 +39,14 @@ func (limiter *startupLimiter) acquire(ctx context.Context, temporary string) er
 			}
 			limiter.mu.Unlock()
 			return nil
+		}
+		if aistudio.RequestQueueDisabled(ctx) {
+			if counted {
+				limiter.waiting--
+				limiter.notifyLocked()
+			}
+			limiter.mu.Unlock()
+			return aistudio.ErrAccountSlotsUnavailable
 		}
 		if !low && !counted {
 			limiter.waiting++

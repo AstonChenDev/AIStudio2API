@@ -101,6 +101,7 @@ const sections: {
       'max_active_workers',
       'warm_startup_concurrency',
       'per_account_concurrency',
+      'disable_request_queue',
       'routing_strategy',
       'account_order',
       'max_account_switches',
@@ -1078,6 +1079,16 @@ async function saveConfig(): Promise<void> {
                 </div>
                 <p class="text-xs text-gray-500">{{ capacitySummary }}</p>
               </div>
+            </SettingRow>
+            <SettingRow
+              :label="t('settings.disableRequestQueue')"
+              control-id="setting-disable-request-queue"
+              :description="t('settings.disableRequestQueueHelp')"
+              effect="immediate"
+              :changed="changedFields.has('disable_request_queue')"
+              :env="environmentKey('disable_request_queue')"
+            >
+              <UiSwitch id="setting-disable-request-queue" v-model="form.disable_request_queue" />
             </SettingRow>
             <SettingRow
               :label="t('settings.routingStrategy')"

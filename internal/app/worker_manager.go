@@ -1149,6 +1149,9 @@ func (manager *accountWorkerManager) waitOpening(ctx context.Context, accountID 
 	if opening == nil {
 		return nil
 	}
+	if aistudio.RequestQueueDisabled(ctx) {
+		return aistudio.ErrAccountSlotsUnavailable
+	}
 	endWait := beginOpeningWait(ctx)
 	defer endWait()
 	select {
@@ -1673,6 +1676,9 @@ func (manager *accountWorkerManager) ensureWorker(
 			manager.rebalanceMu.Unlock()
 			if !waitForOpening {
 				return nil, errAccountWorkerOpening
+			}
+			if aistudio.RequestQueueDisabled(ctx) {
+				return nil, aistudio.ErrAccountSlotsUnavailable
 			}
 			endWait := beginOpeningWait(ctx)
 			select {

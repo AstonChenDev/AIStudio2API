@@ -567,6 +567,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.maxActiveWorkers': 'Limite de workers en pointe',
   'settings.warmStartupConcurrency': 'Démarrages Camoufox simultanés',
   'settings.perAccountConcurrency': 'Requêtes simultanées par compte',
+  'settings.disableRequestQueue': 'Désactiver la file des requêtes',
+  'settings.disableRequestQueueHelp':
+    'Renvoie immédiatement HTTP 503 si aucun créneau de compte ne permet d’utiliser le modèle demandé.',
   'settings.routingStrategy': 'Stratégie de sélection des comptes',
   'settings.routingRoundRobin': 'Tourniquet',
   'settings.accountOrder': 'Ordre des comptes',

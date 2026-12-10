@@ -562,6 +562,9 @@ func (service *trackedService) waitSwitchInterval(ctx context.Context, requestID
 	if remaining <= 0 {
 		return nil
 	}
+	if aistudio.RequestQueueDisabled(ctx) {
+		return aistudio.ErrAccountSlotsUnavailable
+	}
 	if requestID != "" && service.requests != nil {
 		service.requests.logRequestProgress(requestID, "request", "INFO", "等待换号间隔", "wait", remaining.Round(time.Millisecond))
 	}
@@ -1401,7 +1404,7 @@ func (service *trackedService) patrolAccountStates(ctx context.Context, startedA
 
 // catalogModelID 返回请求模型在实时目录中的正式 ID；目录中没有该模型时先等 awaitCatalogModel 再查找
 func (service *trackedService) catalogModelID(ctx context.Context, model string) string {
-	if service.pool.MissingModel(model) {
+	if !aistudio.RequestQueueDisabled(ctx) && service.pool.MissingModel(model) {
 		service.awaitCatalogModel(ctx, model)
 	}
 	return service.pool.CanonicalModelID(model)
@@ -1468,6 +1471,9 @@ func (service *trackedService) probeMissingModel(ctx context.Context, model stri
 
 // awaitCatalogSync 在进行中的一轮目录读取还有启用账户没有目录时，等到账户池变化或这一轮结束并返回 true；没有这样的一轮或 ctx 结束时返回 false
 func (service *trackedService) awaitCatalogSync(ctx context.Context) bool {
+	if aistudio.RequestQueueDisabled(ctx) {
+		return false
+	}
 	changed := service.pool.Changed()
 	service.catalogRoundMu.Lock()
 	done := service.catalogRoundDone
@@ -1876,6 +1882,9 @@ func (service *trackedService) GenerateVideo(ctx context.Context, request aistud
 
 // videoCooling 在视频任务的全部候选账户都冷却且最早恢复晚于排队上限时返回 AllCoolingError
 func (service *trackedService) videoCooling(ctx context.Context, request aistudio.VideoRequest) error {
+	if aistudio.RequestQueueDisabled(ctx) {
+		return nil // 由取号阶段立即尝试获得槽位。
+	}
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
 	groups, err := service.pool.ClassifyCandidates(ctx, aistudio.AccountSelection{
 		ModelID: modelID, Method: "generateContent", AccountID: strings.TrimSpace(request.AccountID),
@@ -2002,30 +2011,47 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 	dispatch := service.workers.dispatch
 	// scoped 是并入请求指定账户、API key 与模型绑定账户后的选择，没有账户可用时按它写明原因
 	scoped := service.pool.ScopedSelection(ctx, selection)
-	waiter := dispatch.join(scoped)
-	defer dispatch.leave(waiter)
+	noQueue := aistudio.RequestQueueDisabled(ctx)
+	var waiter *dispatchWaiter
+	if !noQueue {
+		waiter = dispatch.join(scoped)
+		defer dispatch.leave(waiter)
+	}
 	wait := func(delay time.Duration) error {
+		if noQueue || aistudio.RequestQueueDisabled(ctx) {
+			return aistudio.ErrAccountSlotsUnavailable
+		}
 		return waitScheduling(ctx, waiter.wake, delay)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		reserved, ok := dispatch.turn(waiter)
-		if !ok {
-			if err := wait(schedulingRecheck); err != nil {
-				return nil, err
+		var reserved map[string]struct{}
+		if waiter != nil {
+			if aistudio.RequestQueueDisabled(ctx) {
+				return nil, aistudio.ErrAccountSlotsUnavailable
 			}
-			continue
+			var ok bool
+			reserved, ok = dispatch.turn(waiter)
+			if !ok {
+				if err := wait(schedulingRecheck); err != nil {
+					return nil, err
+				}
+				continue
+			}
 		}
 		warm := service.workers.ReadyWarmAccountIDs()
 		active := service.workers.WarmAccountIDs()
 		groups, err := service.pool.ClassifyCandidates(ctx, selection, warm)
 		if err != nil {
+			if noQueue && errors.Is(err, aistudio.ErrNoEligibleAccount) {
+				return nil, aistudio.ErrAccountSlotsUnavailable
+			}
 			return nil, err
 		}
 		// 预热给出第一个结果之前，未指定账户的请求等它的第一个 Worker，不另起冷启动
-		if len(warm) == 0 && !fixedAccount && service.workers.FirstWarmPending() {
+		if !noQueue && len(warm) == 0 && !fixedAccount && service.workers.FirstWarmPending() {
 			if err := wait(schedulingRecheck); err != nil {
 				return nil, err
 			}
@@ -2090,7 +2116,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 		warmCandidates := len(warmAvailable) + len(groups.WarmBusy)
 		coolingVictim := len(active) >= service.workers.activeLimit() &&
 			service.workers.idleWarmVictimFor("", selection.ModelID, true) != ""
-		if len(groups.StandbyReady) > 0 && (len(active) < service.workers.activeLimit() || coolingVictim) && warmCandidates > 0 && !fixedAccount && preferred == "" {
+		if !noQueue && len(groups.StandbyReady) > 0 && (len(active) < service.workers.activeLimit() || coolingVictim) && warmCandidates > 0 && !fixedAccount && preferred == "" {
 			standby := groups.StandbyReady
 			if cold := service.workers.coldAccounts(standby); len(cold) > 0 {
 				standby = cold
@@ -2102,7 +2128,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			continue
 		}
 		if len(groups.StandbyReady) > 0 && (len(active) < service.workers.activeLimit() ||
-			(warmCandidates == 0 || preferred != "") && service.workers.idleWarmVictim("") != "") {
+			(warmCandidates == 0 || preferred != "" || noQueue && coolingVictim) && service.workers.idleWarmVictim("") != "") {
 			standby := groups.StandbyReady
 			if len(active) < service.workers.activeLimit() {
 				if cold := service.workers.coldAccounts(standby); len(cold) > 0 {
@@ -2120,18 +2146,26 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 				return nil, acquireErr
 			}
 			if lease == nil {
+				if noQueue {
+					failedWorkers[accountID] = struct{}{}
+					continue
+				}
 				if err := wait(schedulingRecheck); err != nil {
 					return nil, err
 				}
 				continue
 			}
 			workersChanged := service.workers.schedulingChanged()
-			dispatch.setStarting(waiter, true)
-			starting := startWorker(aistudio.ContextWithAccountLease(ctx, lease), ctx.Value(pageReadyLeaseKey{}) != nil, func(startCtx context.Context) error {
+			if waiter != nil {
+				dispatch.setStarting(waiter, true)
+			}
+			starting := startWorker(aistudio.ContextWithAccountLease(ctx, lease), !noQueue && ctx.Value(pageReadyLeaseKey{}) != nil, func(startCtx context.Context) error {
 				_, err := service.workers.ensureWorker(startCtx, accountID, selection.ModelID, false, false)
 				return err
 			})
-			dispatch.setStarting(waiter, false)
+			if waiter != nil {
+				dispatch.setStarting(waiter, false)
+			}
 			if !starting.finished() {
 				service.workers.holdStartup(lease, starting)
 				return lease, nil
@@ -2142,6 +2176,10 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			}
 			if releaseErr := lease.Release(); releaseErr != nil {
 				return nil, errors.Join(promoteErr, releaseErr)
+			}
+			if noQueue && (errors.Is(promoteErr, errAccountWorkerOpening) || errors.Is(promoteErr, errAccountWorkerCapacity) || errors.Is(promoteErr, aistudio.ErrAccountSlotsUnavailable)) {
+				failedWorkers[accountID] = struct{}{}
+				continue
 			}
 			if errors.Is(promoteErr, errAccountWorkerOpening) {
 				continue
@@ -2177,6 +2215,9 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			continue
 		}
 		if !groups.EarliestCooldown.Until.IsZero() {
+			if noQueue || aistudio.RequestQueueDisabled(ctx) {
+				return nil, aistudio.ErrAccountSlotsUnavailable
+			}
 			if err := aistudio.QueuedCoolingError(ctx, selection.ModelID, groups.EarliestCooldown, *cooled); err != nil {
 				if quotaFallback && !selection.IgnoreQuotaCooldown {
 					selection.IgnoreQuotaCooldown = true
@@ -2197,7 +2238,11 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 		if runtimeBusyErr != nil {
 			return nil, runtimeBusyErr
 		}
-		return nil, service.pool.NoEligibleError(scoped)
+		err = service.pool.NoEligibleError(scoped)
+		if noQueue && errors.Is(err, aistudio.ErrNoEligibleAccount) {
+			return nil, aistudio.ErrAccountSlotsUnavailable
+		}
+		return nil, err
 	}
 }
 
@@ -2217,6 +2262,9 @@ const cooldownQueueLimit = aistudio.CooldownQueueLimit
 
 // waitScheduling 等待账户或 Worker 可调度状态变化、定时复查或请求取消
 func waitScheduling(ctx context.Context, changed <-chan struct{}, delay time.Duration) error {
+	if aistudio.RequestQueueDisabled(ctx) {
+		return aistudio.ErrAccountSlotsUnavailable
+	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -2231,6 +2279,9 @@ func waitScheduling(ctx context.Context, changed <-chan struct{}, delay time.Dur
 
 // waitAllCooling 在候选账户全部冷却时等到最早恢复或下一次复查，等待计入 cooled；没有冷却中的候选时返回 ErrNoEligibleAccount，不再排队时返回 AllCoolingError
 func waitAllCooling(ctx context.Context, modelID string, cooldown aistudio.CooldownState, cooled *time.Duration) error {
+	if aistudio.RequestQueueDisabled(ctx) {
+		return aistudio.ErrAccountSlotsUnavailable
+	}
 	if cooldown.Until.IsZero() {
 		return aistudio.ErrNoEligibleAccount
 	}
@@ -2455,7 +2506,16 @@ func (service *trackedService) Generate(ctx context.Context, request aistudio.Ge
 		return nil, err
 	}
 	events := make(chan aistudio.Event, 8)
-	go service.generateWithRetry(ctx, requestCtx, cancel, generationStartedAt, request, resourceID, events)
+	var admission chan error
+	if aistudio.RequestQueueDisabled(requestCtx) {
+		admission = make(chan error, 1)
+	}
+	go service.generateWithRetry(ctx, requestCtx, cancel, generationStartedAt, request, resourceID, events, admission)
+	if admission != nil {
+		if err := <-admission; err != nil {
+			return nil, err
+		}
+	}
 	return events, nil
 }
 
@@ -2544,6 +2604,7 @@ func (service *trackedService) generateWithRetry(
 	request aistudio.GenerateRequest,
 	resourceID string,
 	destination chan<- aistudio.Event,
+	admission chan<- error,
 ) {
 	requestedAccountID := strings.TrimSpace(request.AccountID)
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
@@ -2664,7 +2725,7 @@ func (service *trackedService) generateWithRetry(
 		lease, acquireErr := service.acquireWarmLease(leaseCtx, selection, quotaFallback, &retry.failures, &retry.cooled)
 		var buildCooling *aistudio.AllCoolingError
 		if acquireErr != nil && selection.Channel == aistudio.ChannelBuild && requestCtx.Err() == nil && !aistudio.RequestBuildOnly(request) &&
-			(errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.As(acquireErr, &buildCooling)) {
+			(errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.Is(acquireErr, aistudio.ErrAccountSlotsUnavailable) || errors.As(acquireErr, &buildCooling)) {
 			// 没有账户能经 Build 服务时改用 Playground，Playground 无法表达的设置按其最接近的形式发送
 			selection.Channel = ""
 			fallbackReason = "Build 通道没有可用账户"
@@ -2680,7 +2741,7 @@ func (service *trackedService) generateWithRetry(
 				continue
 			}
 			var ownerCooling *aistudio.AllCoolingError
-			if fileBound && !copyFiles && (errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.As(acquireErr, &ownerCooling)) && requestCtx.Err() == nil {
+			if fileBound && !copyFiles && (errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.Is(acquireErr, aistudio.ErrAccountSlotsUnavailable) || errors.As(acquireErr, &ownerCooling)) && requestCtx.Err() == nil {
 				copyFiles = true
 				retry.maxAttempts++
 				continue
@@ -2714,6 +2775,10 @@ func (service *trackedService) generateWithRetry(
 		retry.attempted[lease.Account().ID] = struct{}{}
 		service.markAttemptAccount(requestCtx, request.ID, modelID, lease)
 		api.MarkAccessLogScheduled(requestCtx)
+		if admission != nil {
+			admission <- nil
+			admission = nil
+		}
 		if queueDelayed {
 			service.requests.logRequestProgress(request.ID, accountLabel, "INFO", "排队结束", "waited", time.Since(queueStartedAt))
 		}
@@ -2830,6 +2895,9 @@ func (service *trackedService) generateWithRetry(
 		err = accountsUnavailable(endedRequestError(requestCtx, err), retry.rejectionUntil)
 		api.SetAccessLogError(requestCtx, err)
 		service.requests.finish(request.ID, finalRequestState(err))
+		if admission != nil {
+			admission <- err
+		}
 		select {
 		case destination <- aistudio.Event{Kind: aistudio.EventError, Err: err}:
 		case <-clientCtx.Done():

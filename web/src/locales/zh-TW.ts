@@ -540,6 +540,8 @@ export const messages: Record<TranslationKey, string> = {
   'settings.maxActiveWorkers': '尖峰 Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox 同時啟動數',
   'settings.perAccountConcurrency': '每個帳號的同時請求數',
+  'settings.disableRequestQueue': '停用請求排隊',
+  'settings.disableRequestQueueHelp': '目標模型沒有空閒帳號名額時立即傳回 HTTP 503。',
   'settings.routingStrategy': '帳號選擇策略',
   'settings.routingRoundRobin': '輪流分配',
   'settings.accountOrder': '帳號順序',

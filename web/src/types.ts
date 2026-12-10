@@ -494,6 +494,7 @@ export interface ServiceConfig {
   max_active_workers: number
   warm_startup_concurrency: number
   per_account_concurrency: number
+  disable_request_queue: boolean
   max_account_switches: number
   // account_switch_interval 是同一请求换号前从上一次失败起等待的秒数，off 为不等待
   account_switch_interval: string

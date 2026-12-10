@@ -558,6 +558,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.maxActiveWorkers': '최대 Worker 수',
   'settings.warmStartupConcurrency': 'Camoufox 동시 시작 수',
   'settings.perAccountConcurrency': '계정당 동시 요청 수',
+  'settings.disableRequestQueue': '요청 대기열 비활성화',
+  'settings.disableRequestQueueHelp':
+    '요청한 모델을 처리할 계정 슬롯이 없으면 즉시 HTTP 503을 반환합니다.',
   'settings.routingStrategy': '계정 선택 방식',
   'settings.routingRoundRobin': '라운드 로빈',
   'settings.accountOrder': '계정 순서',

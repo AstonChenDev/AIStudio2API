@@ -537,6 +537,8 @@ export const messages = {
   'settings.maxActiveWorkers': '峰值 Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox 启动并发',
   'settings.perAccountConcurrency': '单账户请求并发',
+  'settings.disableRequestQueue': '禁用请求排队',
+  'settings.disableRequestQueueHelp': '目标模型没有空闲账户槽位时立即返回 HTTP 503。',
   'settings.routingStrategy': '账户选择策略',
   'settings.routingRoundRobin': '轮询',
   'settings.accountOrder': '账户顺序',

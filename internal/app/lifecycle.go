@@ -355,6 +355,9 @@ func (manager *runtimeManager) finishStart(cancel context.CancelFunc) {
 
 // WaitLaunch 在生成服务启动期间等到启动结束或 ctx 结束，启动正在等待 Camoufox 下载时立即返回
 func (manager *runtimeManager) WaitLaunch(ctx context.Context) {
+	if aistudio.RequestQueueDisabled(ctx) {
+		return
+	}
 	manager.launchMu.Lock()
 	launching, released := manager.launching, manager.launchReleased
 	manager.launchMu.Unlock()
@@ -437,14 +440,15 @@ func (manager *runtimeManager) Close() error {
 
 // requestSettings 是只决定新请求行为的设置，保存后下一个请求即采用，进行中的请求沿用开始时的值
 type requestSettings struct {
-	modes              api.ResponseModes
-	searchModelAliases bool
-	googleSearch       bool
-	mediaOutput        string
-	mediaBaseURL       string
-	replyTool          bool
-	userMessageRewrite string
-	thinkingGuard      bool
+	modes               api.ResponseModes
+	disableRequestQueue bool
+	searchModelAliases  bool
+	googleSearch        bool
+	mediaOutput         string
+	mediaBaseURL        string
+	replyTool           bool
+	userMessageRewrite  string
+	thinkingGuard       bool
 	// sillyTavernKeys 是 For SillyTavern 各项生效的 API key，为空时对全部请求生效
 	sillyTavernKeys []string
 }
@@ -452,15 +456,16 @@ type requestSettings struct {
 // requestSettingsOf 返回 cfg 中只决定新请求行为的设置
 func requestSettingsOf(cfg config.Config) *requestSettings {
 	return &requestSettings{
-		modes:              api.ResponseModes{NonstreamKeepalive: cfg.NonstreamKeepalive, FakeStream: cfg.FakeStream},
-		searchModelAliases: cfg.SearchModelAliases,
-		googleSearch:       cfg.GoogleSearch,
-		mediaOutput:        cfg.MediaOutput,
-		mediaBaseURL:       cfg.MediaBaseURL,
-		replyTool:          cfg.ReplyTool,
-		userMessageRewrite: cfg.UserMessageRewrite,
-		thinkingGuard:      cfg.ThinkingGuard,
-		sillyTavernKeys:    config.ScopedAPIKeys(cfg.SillyTavernAPIKeys, cfg.ProxyAPIKey),
+		modes:               api.ResponseModes{NonstreamKeepalive: cfg.NonstreamKeepalive, FakeStream: cfg.FakeStream},
+		disableRequestQueue: cfg.DisableRequestQueue,
+		searchModelAliases:  cfg.SearchModelAliases,
+		googleSearch:        cfg.GoogleSearch,
+		mediaOutput:         cfg.MediaOutput,
+		mediaBaseURL:        cfg.MediaBaseURL,
+		replyTool:           cfg.ReplyTool,
+		userMessageRewrite:  cfg.UserMessageRewrite,
+		thinkingGuard:       cfg.ThinkingGuard,
+		sillyTavernKeys:     config.ScopedAPIKeys(cfg.SillyTavernAPIKeys, cfg.ProxyAPIKey),
 	}
 }
 
@@ -472,6 +477,11 @@ func (settings *requestSettings) sillyTavern(ctx context.Context) bool {
 // responseModes 返回已保存的非流式保活与假流式设置
 func (manager *runtimeManager) responseModes() api.ResponseModes {
 	return manager.settings.Load().modes
+}
+
+// requestQueueDisabled 返回当前是否拒绝等待中的公开请求。
+func (manager *runtimeManager) requestQueueDisabled() bool {
+	return manager.settings.Load().disableRequestQueue
 }
 
 // searchSettings 返回已保存的搜索开关
@@ -867,6 +877,7 @@ func (manager *runtimeManager) UpdateRuntimeConfig(ctx context.Context, value ap
 func (manager *runtimeManager) applyGenerationHotConfig(gen *runtimeGeneration, saved config.Config) {
 	accounts := apiKeyAccounts(saved.ProxyAPIKey, saved.APIKeyAccounts)
 	gen.service.SetAPIKeyAccounts(accounts)
+	manager.settings.Store(requestSettingsOf(saved))
 	gen.service.ApplyCapacity(saved.WarmWorkerLimit, saved.MaxActiveWorkers, saved.WarmStartupConcurrency, saved.PerAccountConcurrency)
 	mapping, _ := config.ParseModelMapping(saved.ModelMapping)
 	gen.service.SetRequestPolicy(mapping, saved.MaxAccountSwitches)
@@ -874,7 +885,6 @@ func (manager *runtimeManager) applyGenerationHotConfig(gen *runtimeGeneration, 
 	gen.service.ApplyChannelsAndHidden(saved)
 	manager.setAPIKey(saved.ProxyAPIKey, accounts)
 	manager.setEgressProxy(saved.Proxy)
-	manager.settings.Store(requestSettingsOf(saved))
 }
 
 // Cooldowns 返回当前生成服务冷却状态

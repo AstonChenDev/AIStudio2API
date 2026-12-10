@@ -51,6 +51,7 @@ func TestAdminConfig(t *testing.T) {
 	}
 	value.Proxy = "http://127.0.0.1:1234"
 	value.AutoStart = true
+	value.DisableRequestQueue = new(true)
 	value.AccountSwitchInterval = "5"
 	value.MaxQuotaSwitches = "1"
 	if _, err := admin.UpdateRuntimeConfig(ctx, value); err != nil {
@@ -60,8 +61,8 @@ func TestAdminConfig(t *testing.T) {
 	if err != nil || saved.AdminPassword != cfg.AdminPassword {
 		t.Fatalf("password changed: %v", err)
 	}
-	if !saved.AutoStart || saved.AccountSwitchInterval != "5" || saved.MaxQuotaSwitches != "1" {
-		t.Fatalf("saved fields mismatch: auto_start=%v interval=%q quota=%q", saved.AutoStart, saved.AccountSwitchInterval, saved.MaxQuotaSwitches)
+	if !saved.AutoStart || !saved.DisableRequestQueue || saved.AccountSwitchInterval != "5" || saved.MaxQuotaSwitches != "1" {
+		t.Fatalf("saved fields mismatch: auto_start=%v disable_request_queue=%v interval=%q quota=%q", saved.AutoStart, saved.DisableRequestQueue, saved.AccountSwitchInterval, saved.MaxQuotaSwitches)
 	}
 	stateSvc := &stubStateService{state: "RUNNING"}
 	requests.start(aistudio.GenerateRequest{ID: "req-active", Model: "gemini-flash-latest"}, func() {})
@@ -140,7 +141,12 @@ func TestAdminConfig(t *testing.T) {
 		t.Fatalf("empty enabled password error = %v", err)
 	}
 	value.AdminAuthEnabled = false
-	if _, err := admin.UpdateRuntimeConfig(ctx, value); err != nil {
+	value.DisableRequestQueue = nil
+	updated, err := admin.UpdateRuntimeConfig(ctx, value)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if updated.DisableRequestQueue == nil || !*updated.DisableRequestQueue {
+		t.Fatal("legacy settings update should preserve the request queue switch")
 	}
 }

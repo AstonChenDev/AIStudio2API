@@ -42,6 +42,8 @@ type Config struct {
 	SearchSettings func() (modelAliases, googleSearch bool)
 	// WaitLaunch 在生成服务启动期间等到启动结束，公开 API 请求经它等待后再处理
 	WaitLaunch func(context.Context)
+	// RequestQueueDisabled 返回是否对公开请求禁用排队。
+	RequestQueueDisabled func() bool
 	// EgressProxy 返回服务连接外部 MCP 服务器所用的出口代理，空串为直连
 	EgressProxy func() string
 	// States 持久保存 Responses、Interactions 与 Chat 音频回复的续接节点，为空时只保存在内存中
@@ -190,6 +192,13 @@ func NewHandler(service aistudio.Service, config Config) http.Handler {
 		s.config.APIKeys = keys
 	}
 	publicHandler := bodyLimitMiddleware(browserOriginMiddleware(keys, authMiddleware(keyState, accountContextMiddleware(requestEncodingMiddleware(requestBodyMiddleware(config.Ledger, waitLaunchMiddleware(config.WaitLaunch, s.catalogRead, public)))))))
+	if config.RequestQueueDisabled != nil {
+		nextPublicHandler := publicHandler
+		publicHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := aistudio.ContextWithRequestQueuePolicy(r.Context(), config.RequestQueueDisabled)
+			nextPublicHandler.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 	loggedHandler := requestLoggingMiddleware(config.Admin, corsMiddleware(publicHandler))
 	root.Handle("/v1/", loggedHandler)
 	root.Handle("/v1beta/", loggedHandler)

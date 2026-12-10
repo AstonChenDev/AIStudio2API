@@ -562,6 +562,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.maxActiveWorkers': 'ピーク時の Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox の同時起動数',
   'settings.perAccountConcurrency': 'アカウントあたりの同時リクエスト数',
+  'settings.disableRequestQueue': 'リクエストの待ち行列を無効化',
+  'settings.disableRequestQueueHelp':
+    '指定モデルを実行できるアカウントに空きがなければ、すぐに HTTP 503 を返します。',
   'settings.routingStrategy': 'アカウントの選択方法',
   'settings.routingRoundRobin': 'ラウンドロビン',
   'settings.accountOrder': 'アカウントの順序',

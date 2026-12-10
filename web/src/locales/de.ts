@@ -564,6 +564,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.maxActiveWorkers': 'Worker-Limit bei Spitzenlast',
   'settings.warmStartupConcurrency': 'Gleichzeitige Camoufox-Starts',
   'settings.perAccountConcurrency': 'Gleichzeitige Anfragen pro Konto',
+  'settings.disableRequestQueue': 'Anfragewarteschlange deaktivieren',
+  'settings.disableRequestQueueHelp':
+    'Wenn für das angeforderte Modell kein Kontoplatz frei ist, wird sofort HTTP 503 zurückgegeben.',
   'settings.routingStrategy': 'Kontoauswahl',
   'settings.routingRoundRobin': 'Reihum',
   'settings.accountOrder': 'Kontoreihenfolge',

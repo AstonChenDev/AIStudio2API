@@ -1427,6 +1427,9 @@ func (p *AccountPool) AcquireAccount(ctx context.Context, accountID string) (*Ac
 		}
 		changed := p.changed
 		p.mu.Unlock()
+		if RequestQueueDisabled(ctx) {
+			return nil, ErrAccountSlotsUnavailable
+		}
 
 		timer := time.NewTimer(externalLeasePoll)
 		select {
@@ -1450,12 +1453,22 @@ func (p *AccountPool) AcquireFor(ctx context.Context, selection AccountSelection
 	}
 	refreshedCandidates := false
 	for {
+		if RequestQueueDisabled(ctx) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			lease, _, err := p.TryAcquireFor(ctx, selection)
+			if err == nil && lease == nil {
+				err = ErrAccountSlotsUnavailable
+			}
+			return lease, err
+		}
 		p.mu.Lock()
 		if err := p.validateSelectionLocked(selection); err != nil {
 			p.mu.Unlock()
 			return nil, err
 		}
-		lease, earliest, waitable, err := p.tryAcquireLocked(selection, time.Now())
+		lease, earliest, waitable, err := p.tryAcquireLocked(selection, time.Now(), false)
 		if err != nil {
 			p.mu.Unlock()
 			return nil, err
@@ -1552,7 +1565,7 @@ func (p *AccountPool) TryAcquireFor(ctx context.Context, selection AccountSelect
 			p.mu.Unlock()
 			return nil, false, err
 		}
-		lease, earliest, waitable, err := p.tryAcquireLocked(selection, time.Now())
+		lease, earliest, waitable, err := p.tryAcquireLocked(selection, time.Now(), RequestQueueDisabled(ctx))
 		p.mu.Unlock()
 		if err != nil {
 			return nil, waitable, err
@@ -1953,6 +1966,9 @@ func (l *AccountLease) WaitForAuthRefresh(ctx context.Context, generation uint64
 		l.pool.mu.Unlock()
 		if ready {
 			return nil
+		}
+		if RequestQueueDisabled(ctx) {
+			return ErrAccountSlotsUnavailable
 		}
 		select {
 		case <-ctx.Done():
@@ -3750,7 +3766,7 @@ func (p *AccountPool) classifyCandidatesLocked(
 	return groups, nil
 }
 
-func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time) (*AccountLease, time.Time, bool, error) {
+func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time, noQueue bool) (*AccountLease, time.Time, bool, error) {
 	indices, err := p.selectionIndicesLocked(selection)
 	if err != nil {
 		return nil, time.Time{}, false, err
@@ -3792,6 +3808,10 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			continue
 		}
 		waitable = true
+		proofPending := selection.Method == "generateContent"
+		if noQueue && proofPending && account.pendingProofs > 0 {
+			continue
+		}
 		if account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.active >= p.perAccountConcurrency ||
 			candidate.channel == ChannelAssistant && account.assistantBusy {
 			continue
@@ -3824,7 +3844,6 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			refreshRuntime = leaseLock != nil
 		}
 		account.active++
-		proofPending := selection.Method == "generateContent"
 		if proofPending {
 			account.pendingProofs++
 		}

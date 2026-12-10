@@ -53,32 +53,57 @@ func (s *server) storeBackgroundEnd(ctx context.Context, id string, created int6
 	}
 }
 
-// respondBackground 保存并返回 queued 状态的响应对象，随后在本请求内完成生成，开始后保存为 in_progress，结束后保存最终对象
+// generateBackground 执行后台响应的压缩并启动生成。
+func (s *server) generateBackground(ctx context.Context, request *responsesRequest, prepared *responsesPreparation, id string) (<-chan aistudio.Event, map[string]any, error) {
+	compaction, err := s.compactOverThreshold(ctx, request, prepared, id)
+	request.Input, request.split = nil, splitInput{}
+	if err != nil {
+		return nil, nil, err
+	}
+	generate := prepared.generate
+	if !request.Stream {
+		generate.Unary = true
+	}
+	generate.Background = true
+	events, err := s.generate(ctx, generate)
+	return events, compaction, err
+}
+
+// respondBackground 保存并返回后台响应对象，随后在本请求内完成生成并保存最终对象。
 func (s *server) respondBackground(w http.ResponseWriter, r *http.Request, request responsesRequest, prepared responsesPreparation, id string) {
 	ctx, finish := s.startBackground(r, id)
 	defer finish()
 	created := time.Now().Unix()
-	queued := responseShell(id, created, "queued", request)
-	s.storeResponse(id, request, prepared, generationResult{}, queued)
-	body, _ := json.Marshal(queued)
+	noQueue := aistudio.RequestQueueDisabled(ctx)
+	var events <-chan aistudio.Event
+	var compaction map[string]any
+	var err error
+	state := "queued"
+	if noQueue {
+		events, compaction, err = s.generateBackground(ctx, &request, &prepared, id)
+		if err != nil {
+			writeOpenAIRequestError(w, err)
+			return
+		}
+		state = "in_progress"
+	}
+	initial := responseShell(id, created, state, request)
+	s.storeResponse(id, request, prepared, generationResult{}, initial)
+	body, _ := json.Marshal(initial)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Connection", "close")
 	_, _ = w.Write(body)
 	_ = http.NewResponseController(w).Flush()
 
-	compaction, err := s.compactOverThreshold(ctx, &request, &prepared, id)
-	request.Input, request.split = nil, splitInput{}
-	var events <-chan aistudio.Event
-	if err == nil {
-		generate := prepared.generate
-		generate.Unary = true
-		generate.Background = true
-		events, err = s.generate(ctx, generate)
+	if !noQueue {
+		events, compaction, err = s.generateBackground(ctx, &request, &prepared, id)
+		if err == nil {
+			s.storeResponse(id, request, prepared, generationResult{}, responseShell(id, created, "in_progress", request))
+		}
 	}
 	var result generationResult
 	if err == nil {
-		s.storeResponse(id, request, prepared, generationResult{}, responseShell(id, created, "in_progress", request))
 		result, err = consumeEvents(ctx, events)
 	}
 	var response map[string]any
@@ -92,11 +117,23 @@ func (s *server) respondBackground(w http.ResponseWriter, r *http.Request, reque
 	s.storeBackgroundEnd(ctx, id, created, request, prepared, err)
 }
 
-// streamBackground 以后台模式发送流式响应，事件写入事件记录，客户端断开后生成继续；被 cancel 接口终止时保存为 cancelled，其他错误写出 response.failed
+// streamBackground 以后台模式发送流式响应，客户端断开后生成继续。
 func (s *server) streamBackground(w http.ResponseWriter, r *http.Request, request responsesRequest, prepared responsesPreparation, id string) {
 	ctx, finish := s.startBackground(r, id)
+	defer finish()
 	stream := newStreamLog()
 	prepared.stream = stream
+	noQueue := aistudio.RequestQueueDisabled(ctx)
+	var events <-chan aistudio.Event
+	var compaction map[string]any
+	var err error
+	if noQueue {
+		events, compaction, err = s.generateBackground(ctx, &request, &prepared, id)
+		if err != nil {
+			writeOpenAIRequestError(w, err)
+			return
+		}
+	}
 	following := make(chan struct{})
 	go func() {
 		defer close(following)
@@ -109,23 +146,20 @@ func (s *server) streamBackground(w http.ResponseWriter, r *http.Request, reques
 	defer func() {
 		stream.finish()
 		<-following
-		finish()
 	}()
 	created := time.Now().Unix()
-	queued := responseShell(id, created, "queued", request)
-	s.storeResponse(id, request, prepared, generationResult{}, queued)
 	writer := newResponsesWriter(stream, id, created, request)
-	_ = writer.emit("response.created", map[string]any{"response": queued})
-	_ = writer.emit("response.queued", map[string]any{"response": queued})
-
-	compaction, err := s.compactOverThreshold(ctx, &request, &prepared, id)
-	request.Input, request.split = nil, splitInput{}
-	prepared.stream = stream
-	prepared.generate.Background = true
-	var events <-chan aistudio.Event
-	if err == nil {
-		events, err = s.generate(ctx, prepared.generate)
+	if noQueue {
+		initial := responseShell(id, created, "in_progress", request)
+		_ = writer.emit("response.created", map[string]any{"response": initial})
+	} else {
+		queued := responseShell(id, created, "queued", request)
+		s.storeResponse(id, request, prepared, generationResult{}, queued)
+		_ = writer.emit("response.created", map[string]any{"response": queued})
+		_ = writer.emit("response.queued", map[string]any{"response": queued})
+		events, compaction, err = s.generateBackground(ctx, &request, &prepared, id)
 	}
+	prepared.stream = stream
 	reported := func(error) bool { return !errors.Is(ctx.Err(), context.Canceled) }
 	if err == nil {
 		inProgress := responseShell(id, created, "in_progress", request)

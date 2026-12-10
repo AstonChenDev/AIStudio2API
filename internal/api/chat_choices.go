@@ -62,7 +62,7 @@ func (s *server) startChatChoices(ctx context.Context, request aistudio.Generate
 		}()
 	}
 	waits := count
-	if stream {
+	if stream && !aistudio.RequestQueueDisabled(ctx) {
 		waits = 1
 	}
 	for range waits {

@@ -681,6 +681,9 @@ const CooldownQueueLimit = time.Minute
 
 // QueuedCoolingError 返回全部候选账户冷却时的排队结果：最早恢复的冷却在已排队 queued 之后的上限内、不晚于 ctx 的期限且不是权限拒绝冷却时为 nil，否则为 AllCoolingError
 func QueuedCoolingError(ctx context.Context, modelID string, cooldown CooldownState, queued time.Duration) error {
+	if RequestQueueDisabled(ctx) {
+		return ErrAccountSlotsUnavailable
+	}
 	deadline, bounded := ctx.Deadline()
 	if time.Until(cooldown.Until) <= CooldownQueueLimit-queued && !(bounded && cooldown.Until.After(deadline)) &&
 		!strings.HasPrefix(cooldown.Reason, AccountRejectionKind) {
@@ -699,7 +702,7 @@ const queueRecheck = time.Second
 
 // acquireQueuedLease 与 resolveAccountLease 一样取得租约，每隔 queueRecheck 重新判断候选账户，全部冷却时累计排队时间，超过 QueuedCoolingError 的上限时返回它的错误
 func acquireQueuedLease(ctx context.Context, pool *AccountPool, selection AccountSelection) (*AccountLease, bool, error) {
-	if _, ok := AccountLeaseFromContext(ctx); ok {
+	if _, ok := AccountLeaseFromContext(ctx); ok || RequestQueueDisabled(ctx) {
 		return resolveAccountLease(ctx, pool, selection)
 	}
 	var cooled time.Duration
