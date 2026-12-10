@@ -47,6 +47,7 @@ const rollupColumns = `
  total_tokens INTEGER NOT NULL, long_input_tokens INTEGER NOT NULL, long_cached_tokens INTEGER NOT NULL, long_output_tokens INTEGER NOT NULL,
  duration_ms INTEGER NOT NULL, first_event_ms INTEGER NOT NULL, first_events INTEGER NOT NULL,
  queue_ms INTEGER NOT NULL, duration_hist BLOB NOT NULL, first_event_hist BLOB NOT NULL, last_time INTEGER NOT NULL,
+ capacity_rejected INTEGER NOT NULL,
  PRIMARY KEY (start, model, account, channel, protocol, api_key, state, status)`
 
 // rollupTables 是可由 requests 重建的汇总表
@@ -324,19 +325,21 @@ func (store *Store) write(batch []write) (err error) {
 			if row.ReplyTool {
 				replyTool = 1
 			}
-			result, err := tx.Exec(`INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			var capacityRejected int64
+			insertErr := tx.QueryRow(`INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING `+capacityRejectionSQL,
 				row.ID, row.Time.UnixMilli(), row.Protocol, row.Path, row.Model, row.Account, row.Channel, row.Status, row.State,
 				row.Duration.Milliseconds(), row.FirstEvent.Milliseconds(), row.Queue.Milliseconds(),
 				row.InputTokens, row.ReasoningTokens, row.ReplyTokens, row.TotalTokens, row.ToolCalls, row.Error, string(encoded),
 				row.CachedTokens, row.Proof.Total.Milliseconds(), row.Proof.Lock.Milliseconds(), row.Proof.Interaction.Milliseconds(),
-				row.Proof.Refresh.Milliseconds(), row.Proof.Compute.Milliseconds(), replyTool, row.ReplyToolCalls, row.ReplyToolContinuations, row.APIKey, upstreamCalls)
-			if err != nil {
-				return err
-			}
-			if inserted, err := result.RowsAffected(); err != nil {
-				return err
-			} else if inserted == 1 {
-				value := rowEntry(row)
+				row.Proof.Refresh.Milliseconds(), row.Proof.Compute.Milliseconds(), replyTool, row.ReplyToolCalls, row.ReplyToolContinuations, row.APIKey, upstreamCalls,
+				capacityRejectionMessage).Scan(&capacityRejected)
+			switch {
+			case errors.Is(insertErr, sql.ErrNoRows):
+				// 请求 ID 已存在，汇总已经累计过这条记录。
+			case insertErr != nil:
+				return insertErr
+			default:
+				value := rowEntry(row, capacityRejected)
 				day, _ := localDay(value.time)
 				collect(hours, keyOf(floorDiv(value.time, hourMS)*hourMS, value), value)
 				collect(days, keyOf(day, value), value)
@@ -382,13 +385,13 @@ func mergeRollup(tx *sql.Tx, table string, key rollupKey, value *entry) error {
 	var durations, firstEvents []byte
 	err := tx.QueryRow(`SELECT requests, input_tokens, cached_tokens, reasoning_tokens, reply_tokens, total_tokens,
  long_input_tokens, long_cached_tokens, long_output_tokens, duration_ms,
- first_event_ms, first_events, queue_ms, duration_hist, first_event_hist, last_time FROM `+table+`
+ first_event_ms, first_events, queue_ms, duration_hist, first_event_hist, last_time, capacity_rejected FROM `+table+`
  WHERE start=? AND model=? AND account=? AND channel=? AND protocol=? AND api_key=? AND state=? AND status=?`,
 		key.start, key.model, key.account, key.channel, key.protocol, key.apiKey, key.state, key.status).Scan(
 		&existing.requests, &existing.inputTokens, &existing.cachedTokens, &existing.reasoningTokens, &existing.replyTokens,
 		&existing.totalTokens, &existing.longInputTokens, &existing.longCachedTokens, &existing.longOutputTokens,
 		&existing.durationMS, &existing.firstEventMS, &existing.firstEvents, &existing.queueMS, &durations,
-		&firstEvents, &existing.lastTime)
+		&firstEvents, &existing.lastTime, &existing.capacityRejected)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
@@ -402,11 +405,11 @@ func mergeRollup(tx *sql.Tx, table string, key rollupKey, value *entry) error {
 		}
 		value.combine(existing)
 	}
-	_, err = tx.Exec(`INSERT OR REPLACE INTO `+table+` VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.Exec(`INSERT OR REPLACE INTO `+table+` VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		key.start, key.model, key.account, key.channel, key.protocol, key.apiKey, key.state, key.status, value.requests,
 		value.inputTokens, value.cachedTokens, value.reasoningTokens, value.replyTokens, value.totalTokens,
 		value.longInputTokens, value.longCachedTokens, value.longOutputTokens, value.durationMS, value.firstEventMS, value.firstEvents, value.queueMS,
-		value.duration.encode(), value.firstEvent.encode(), value.lastTime)
+		value.duration.encode(), value.firstEvent.encode(), value.lastTime, value.capacityRejected)
 	return err
 }
 

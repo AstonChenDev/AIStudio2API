@@ -2416,10 +2416,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.canceled': 'Annulées',
   'usage.rateLimited': 'Limitées 429',
   'usage.rateLimitedShort': 'Limitées',
+  'usage.capacityRejected': 'Refus pour capacité',
   'usage.otherErrors': 'Autres erreurs',
   'usage.successRate': 'Taux de réussite',
   'usage.successRateHelp':
-    'Réussies ÷ (requêtes − annulations client). Les appels d’outils, les limites de sortie atteintes et les arrêts en amont comptent comme des réussites',
+    'Réussies ÷ (requêtes − annulations client − refus pour capacité). Les appels d’outils, les limites de sortie atteintes et les arrêts en amont comptent comme des réussites',
   'usage.tokens': 'Jetons',
   'usage.throughput': 'Débit actuel',
   'usage.throughputHelp':

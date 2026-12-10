@@ -547,6 +547,7 @@ export interface UsageStats {
   requests: number
   succeeded: number
   failed: number
+  capacity_rejected?: number
   canceled: number
   rate_limited: number
   input_tokens: number
@@ -627,6 +628,7 @@ export interface UsageRecord {
   api_key: string
   status: number
   state: string
+  capacity_rejected?: boolean
   duration_ms: number
   first_event_ms: number
   queue_ms: number

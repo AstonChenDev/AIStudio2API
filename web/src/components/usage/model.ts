@@ -223,9 +223,9 @@ export function liveRange(range: RangePreset): boolean {
   return range !== 'yesterday' && range !== 'lastMonth' && range !== 'custom'
 }
 
-// successRate 返回排除客户端取消后的成功比例
+// successRate 返回排除客户端取消和容量拒绝后的成功比例
 export function successRate(stats: UsageStats): number | null {
-  const counted = stats.requests - stats.canceled
+  const counted = stats.requests - stats.canceled - (stats.capacity_rejected ?? 0)
   return counted > 0 ? stats.succeeded / counted : null
 }
 

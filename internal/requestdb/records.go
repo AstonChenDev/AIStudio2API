@@ -19,9 +19,9 @@ const exportColumns = `r.id, r.time, r.protocol, r.path, r.model, r.account, r.c
  r.duration_ms, r.first_event_ms, r.queue_ms, r.input_tokens, r.cached_tokens, r.reasoning_tokens, r.reply_tokens, r.total_tokens,
  r.tool_calls, r.reply_tool, r.reply_tool_calls, r.reply_tool_continuations, r.error, r.attempts, r.proof_ms, r.proof_lock_ms, r.proof_interaction_ms, r.proof_refresh_ms, r.proof_compute_ms`
 
-// recordColumns 是请求记录查询读取的列，最后一列表示是否保存了正文
+// recordColumns 是请求记录查询读取的列，附加正文和容量拒绝标记。
 const recordColumns = exportColumns + `,
- EXISTS(SELECT 1 FROM request_bodies b WHERE b.id = r.id)`
+ EXISTS(SELECT 1 FROM request_bodies b WHERE b.id = r.id), ` + capacityRejectionSQL
 
 // recordFilter 返回请求记录的范围、维度筛选、状态码与关键字条件
 func recordFilter(query api.UsageRecordQuery) (string, []any) {
@@ -40,9 +40,9 @@ func recordFilter(query api.UsageRecordQuery) (string, []any) {
 	return clause, args
 }
 
-// exportScanTargets 返回 exportColumns 对应的 29 列扫描目标切片（预留 1 位供追加列），供 scanRecord 与 ExportRecords 共用同一列顺序
+// exportScanTargets 返回 exportColumns 对应的扫描目标，供明细查询与 CSV 导出共用。
 func exportScanTargets(record *api.UsageRecord, at *int64, replyTool *int, attempts *string) []any {
-	return append(make([]any, 0, 30),
+	return append(make([]any, 0, 31),
 		&record.ID, at, &record.Protocol, &record.Path, &record.Model, &record.Account, &record.Channel, &record.APIKey,
 		&record.Status, &record.State, &record.DurationMS, &record.FirstEventMS, &record.QueueMS, &record.InputTokens, &record.CachedTokens,
 		&record.ReasoningTokens, &record.ReplyTokens, &record.TotalTokens, &record.ToolCalls, replyTool, &record.ReplyToolCalls, &record.ReplyToolContinuations,
@@ -57,7 +57,7 @@ func scanRecord(rows *sql.Rows) (api.UsageRecord, error) {
 	var at int64
 	var replyTool int
 	var attempts string
-	if err := rows.Scan(append(exportScanTargets(&record, &at, &replyTool, &attempts), &record.HasBody)...); err != nil {
+	if err := rows.Scan(append(exportScanTargets(&record, &at, &replyTool, &attempts), &record.HasBody, &record.CapacityRejected)...); err != nil {
 		return record, err
 	}
 	record.ReplyTool = replyTool != 0
@@ -75,6 +75,7 @@ func (store *Store) Records(ctx context.Context, query api.UsageRecordQuery) (ap
 		clause += ` AND (r.time < ? OR r.time = ? AND r.id < ?)`
 		args = append(args, before.Time.UnixMilli(), before.Time.UnixMilli(), before.ID)
 	}
+	args = append([]any{capacityRejectionMessage}, args...)
 	rows, err := store.db.QueryContext(ctx, `SELECT `+recordColumns+` FROM requests r`+clause+
 		` ORDER BY r.time DESC, r.id DESC LIMIT ?`, append(args, query.Limit+1)...)
 	if err != nil {

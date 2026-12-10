@@ -221,6 +221,11 @@ const outcomesSpec = computed<ChartSpec>(() => {
         buckets.map((item) => item.failed - item.rate_limited),
       ),
       bar(
+        t('usage.capacityRejected'),
+        '#38bdf8',
+        buckets.map((item) => item.capacity_rejected ?? 0),
+      ),
+      bar(
         t('usage.canceled'),
         otherColor,
         buckets.map((item) => item.canceled),

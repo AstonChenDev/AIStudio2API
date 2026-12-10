@@ -212,6 +212,7 @@ function toggleColumn(column: Column, checked: boolean): void {
 
 // stateClass 返回结果徽标的色调
 function stateClass(record: UsageRecord): string {
+  if (record.capacity_rejected) return 'bg-sky-500/15 text-sky-300'
   if (record.state === 'failed') return 'bg-red-500/15 text-red-300'
   if (record.state === 'cancelled') return 'bg-gray-500/15 text-gray-300'
   if (record.state === 'completed' || record.state === 'tool_calls')
@@ -374,7 +375,9 @@ function latencyWidth(milliseconds: number): number {
               v-for="record in items"
               :key="record.id"
               class="cursor-pointer border-t border-line/60 text-gray-300 hover:bg-raised/50"
-              :class="record.state === 'failed' ? 'bg-red-500/[0.06]' : ''"
+              :class="
+                record.state === 'failed' && !record.capacity_rejected ? 'bg-red-500/[0.06]' : ''
+              "
               @click="selected = record"
             >
               <td class="px-4 py-2 whitespace-nowrap">
@@ -389,7 +392,9 @@ function latencyWidth(milliseconds: number): number {
               </td>
               <td class="py-2 whitespace-nowrap" :class="cellX">
                 <span class="inline-block rounded px-1.5 py-0.5" :class="stateClass(record)">{{
-                  dimensionLabel('state', record.state)
+                  record.capacity_rejected
+                    ? t('usage.capacityRejected')
+                    : dimensionLabel('state', record.state)
                 }}</span>
                 <span class="ml-1.5 text-gray-500 tabular-nums">{{ record.status }}</span>
               </td>
@@ -485,13 +490,17 @@ function latencyWidth(milliseconds: number): number {
           <button
             type="button"
             class="w-full px-4 py-3 text-left text-xs"
-            :class="record.state === 'failed' ? 'bg-red-500/[0.06]' : ''"
+            :class="
+              record.state === 'failed' && !record.capacity_rejected ? 'bg-red-500/[0.06]' : ''
+            "
             :aria-label="`${t('usage.openDetail')} ${record.id}`"
             @click="selected = record"
           >
             <div class="flex items-center gap-2">
               <span class="rounded px-1.5 py-0.5" :class="stateClass(record)">{{
-                dimensionLabel('state', record.state)
+                record.capacity_rejected
+                  ? t('usage.capacityRejected')
+                  : dimensionLabel('state', record.state)
               }}</span>
               <span class="text-gray-500 tabular-nums">{{ record.status }}</span>
               <span class="ml-auto text-gray-400 tabular-nums">{{

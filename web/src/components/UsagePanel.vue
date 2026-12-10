@@ -262,6 +262,7 @@ const kpis = computed(() => {
           value: integer(totals.failed),
           tone: totals.failed > 0 ? 'text-red-400' : undefined,
         },
+        { label: t('usage.capacityRejected'), value: integer(totals.capacity_rejected ?? 0) },
         { label: t('usage.canceled'), value: integer(totals.canceled) },
       ],
       delta: delta(relative(totals.requests, previous.requests), (item) => percent(item), 'none'),

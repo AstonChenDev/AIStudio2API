@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
 	"github.com/Mag1cFall/AIStudio2API/internal/api"
 	"github.com/Mag1cFall/AIStudio2API/internal/pricing"
 )
@@ -23,22 +24,29 @@ const stackLimit = 8
 // recentWindow 是当前吞吐的统计窗口
 const recentWindow = 5 * time.Minute
 
+// 只有账本明确记录为尚未尝试上游的槽位拒绝才从失败统计中分出。
+const capacityRejectionSQL = `CASE WHEN status = 503 AND state = 'failed' AND error = ?
+ AND attempts = '[]' AND upstream_calls = '[]' THEN 1 ELSE 0 END`
+
+var capacityRejectionMessage = aistudio.ErrAccountSlotsUnavailable.Error()
+
 // entry 是参与汇总的一条原始记录或一组同键汇总
 type entry struct {
-	time            int64
-	model           string
-	account         string
-	channel         string
-	protocol        string
-	apiKey          string
-	state           string
-	status          int
-	requests        int64
-	inputTokens     int64
-	cachedTokens    int64
-	reasoningTokens int64
-	replyTokens     int64
-	totalTokens     int64
+	time             int64
+	model            string
+	account          string
+	channel          string
+	protocol         string
+	apiKey           string
+	state            string
+	status           int
+	requests         int64
+	capacityRejected int64
+	inputTokens      int64
+	cachedTokens     int64
+	reasoningTokens  int64
+	replyTokens      int64
+	totalTokens      int64
 	// long*Tokens 是输入超过长上下文阈值的请求的输入、缓存与输出 token，按长上下文分档计费
 	longInputTokens  int64
 	longCachedTokens int64
@@ -61,10 +69,11 @@ func (value *entry) markLong() {
 }
 
 // rowEntry 把一条用量记录转换为汇总条目
-func rowEntry(row *Row) *entry {
+func rowEntry(row *Row, capacityRejected int64) *entry {
 	value := &entry{
 		time: row.Time.UnixMilli(), model: row.Model, account: row.Account, channel: row.Channel, protocol: row.Protocol,
-		apiKey: row.APIKey, state: row.State, status: row.Status, requests: 1, inputTokens: row.InputTokens, cachedTokens: row.CachedTokens, reasoningTokens: row.ReasoningTokens,
+		apiKey: row.APIKey, state: row.State, status: row.Status, requests: 1, capacityRejected: capacityRejected,
+		inputTokens: row.InputTokens, cachedTokens: row.CachedTokens, reasoningTokens: row.ReasoningTokens,
 		replyTokens: row.ReplyTokens, totalTokens: row.TotalTokens, durationMS: row.Duration.Milliseconds(),
 		queueMS: row.Queue.Milliseconds(), duration: single(row.Duration.Milliseconds()), lastTime: row.Time.UnixMilli(),
 	}
@@ -85,6 +94,7 @@ func (value *entry) clone() *entry {
 // combine 把同一汇总键的另一条目累加到当前条目
 func (value *entry) combine(other *entry) {
 	value.requests += other.requests
+	value.capacityRejected += other.capacityRejected
 	value.inputTokens += other.inputTokens
 	value.cachedTokens += other.cachedTokens
 	value.reasoningTokens += other.reasoningTokens
@@ -125,23 +135,24 @@ func (value *entry) dimension(name string) string {
 
 // aggregate 累计一组条目；耗时与首个事件只统计成功请求，工具调用、输出上限与上游终止都计为成功
 type aggregate struct {
-	requests        int64
-	succeeded       int64
-	failed          int64
-	canceled        int64
-	rateLimited     int64
-	inputTokens     int64
-	cachedTokens    int64
-	reasoningTokens int64
-	replyTokens     int64
-	totalTokens     int64
-	durationMS      int64
-	firstEventMS    int64
-	firstEvents     int64
-	queueMS         int64
-	duration        dense
-	firstEvent      dense
-	lastTime        int64
+	requests         int64
+	succeeded        int64
+	failed           int64
+	capacityRejected int64
+	canceled         int64
+	rateLimited      int64
+	inputTokens      int64
+	cachedTokens     int64
+	reasoningTokens  int64
+	replyTokens      int64
+	totalTokens      int64
+	durationMS       int64
+	firstEventMS     int64
+	firstEvents      int64
+	queueMS          int64
+	duration         dense
+	firstEvent       dense
+	lastTime         int64
 }
 
 // add 累计一个条目
@@ -149,7 +160,8 @@ func (total *aggregate) add(value *entry) {
 	total.requests += value.requests
 	switch value.state {
 	case "failed":
-		total.failed += value.requests
+		total.failed += value.requests - value.capacityRejected
+		total.capacityRejected += value.capacityRejected
 	case "cancelled":
 		total.canceled += value.requests
 	default:
@@ -175,7 +187,8 @@ func (total *aggregate) add(value *entry) {
 // stats 生成公开的汇总结构
 func (total *aggregate) stats() api.UsageStats {
 	stats := api.UsageStats{
-		Requests: total.requests, Succeeded: total.succeeded, Failed: total.failed, Canceled: total.canceled,
+		Requests: total.requests, Succeeded: total.succeeded, Failed: total.failed,
+		CapacityRejected: total.capacityRejected, Canceled: total.canceled,
 		RateLimited: total.rateLimited, InputTokens: total.inputTokens, CachedTokens: total.cachedTokens, ReasoningTokens: total.reasoningTokens,
 		ReplyTokens: total.replyTokens, TotalTokens: total.totalTokens,
 	}
@@ -347,7 +360,7 @@ func (store *Store) scan(ctx context.Context, part segment, filters api.UsageFil
 		rows, err := store.db.QueryContext(ctx, `SELECT start, model, account, channel, protocol, api_key, state, status, requests,
  input_tokens, cached_tokens, reasoning_tokens, reply_tokens, total_tokens,
  long_input_tokens, long_cached_tokens, long_output_tokens, duration_ms, first_event_ms, first_events, queue_ms,
- duration_hist, first_event_hist, last_time FROM `+table+` WHERE `+column+` >= ? AND `+column+` < ?`+clause, args...)
+ duration_hist, first_event_hist, last_time, capacity_rejected FROM `+table+` WHERE `+column+` >= ? AND `+column+` < ?`+clause, args...)
 		if err != nil {
 			return err
 		}
@@ -357,7 +370,7 @@ func (store *Store) scan(ctx context.Context, part segment, filters api.UsageFil
 				&value.status, &value.requests, &value.inputTokens, &value.cachedTokens, &value.reasoningTokens, &value.replyTokens,
 				&value.totalTokens, &value.longInputTokens, &value.longCachedTokens, &value.longOutputTokens,
 				&value.durationMS, &value.firstEventMS, &value.firstEvents, &value.queueMS, &durations, &firstEvents,
-				&value.lastTime); err != nil {
+				&value.lastTime, &value.capacityRejected); err != nil {
 				return errors.Join(err, rows.Close())
 			}
 			if value.duration, err = decodeCounts(durations); err != nil {
@@ -371,8 +384,8 @@ func (store *Store) scan(ctx context.Context, part segment, filters api.UsageFil
 		return errors.Join(rows.Err(), rows.Close())
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT time, model, account, channel, protocol, api_key, state, status,
- duration_ms, first_event_ms, queue_ms, input_tokens, reasoning_tokens, reply_tokens, total_tokens, cached_tokens
- FROM requests WHERE time >= ? AND time < ?`+clause, args...)
+ duration_ms, first_event_ms, queue_ms, input_tokens, reasoning_tokens, reply_tokens, total_tokens, cached_tokens,
+ `+capacityRejectionSQL+` FROM requests WHERE time >= ? AND time < ?`+clause, append([]any{capacityRejectionMessage}, args...)...)
 	if err != nil {
 		return err
 	}
@@ -381,7 +394,7 @@ func (store *Store) scan(ctx context.Context, part segment, filters api.UsageFil
 	for rows.Next() {
 		if err := rows.Scan(&value.time, &value.model, &value.account, &value.channel, &value.protocol, &value.apiKey, &value.state,
 			&value.status, &value.durationMS, &value.firstEventMS, &value.queueMS, &value.inputTokens, &value.reasoningTokens, &value.replyTokens,
-			&value.totalTokens, &value.cachedTokens); err != nil {
+			&value.totalTokens, &value.cachedTokens, &value.capacityRejected); err != nil {
 			return errors.Join(err, rows.Close())
 		}
 		value.markLong()

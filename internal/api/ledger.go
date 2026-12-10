@@ -67,20 +67,21 @@ type UsageLatency struct {
 
 // UsageStats 汇总一组请求的结果、token 与耗时；成功包含工具调用、输出上限与上游终止
 type UsageStats struct {
-	Requests        int64        `json:"requests"`
-	Succeeded       int64        `json:"succeeded"`
-	Failed          int64        `json:"failed"`
-	Canceled        int64        `json:"canceled"`
-	RateLimited     int64        `json:"rate_limited"`
-	InputTokens     int64        `json:"input_tokens"`
-	CachedTokens    int64        `json:"cached_tokens"`
-	ReasoningTokens int64        `json:"reasoning_tokens"`
-	ReplyTokens     int64        `json:"reply_tokens"`
-	TotalTokens     int64        `json:"total_tokens"`
-	Duration        UsageLatency `json:"duration"`
-	FirstEvent      UsageLatency `json:"first_event"`
-	QueueAvgMS      float64      `json:"queue_avg_ms"`
-	LastAt          *time.Time   `json:"last_at,omitempty"`
+	Requests         int64        `json:"requests"`
+	Succeeded        int64        `json:"succeeded"`
+	Failed           int64        `json:"failed"`
+	CapacityRejected int64        `json:"capacity_rejected"`
+	Canceled         int64        `json:"canceled"`
+	RateLimited      int64        `json:"rate_limited"`
+	InputTokens      int64        `json:"input_tokens"`
+	CachedTokens     int64        `json:"cached_tokens"`
+	ReasoningTokens  int64        `json:"reasoning_tokens"`
+	ReplyTokens      int64        `json:"reply_tokens"`
+	TotalTokens      int64        `json:"total_tokens"`
+	Duration         UsageLatency `json:"duration"`
+	FirstEvent       UsageLatency `json:"first_event"`
+	QueueAvgMS       float64      `json:"queue_avg_ms"`
+	LastAt           *time.Time   `json:"last_at,omitempty"`
 }
 
 // UsageBucket 保存一个时间分桶的汇总与按 API 单价估算的美元费用
@@ -222,6 +223,7 @@ type UsageRecord struct {
 	APIKey                 string           `json:"api_key"`
 	Status                 int              `json:"status"`
 	State                  string           `json:"state"`
+	CapacityRejected       bool             `json:"capacity_rejected,omitempty"`
 	DurationMS             int64            `json:"duration_ms"`
 	FirstEventMS           int64            `json:"first_event_ms"`
 	QueueMS                int64            `json:"queue_ms"`

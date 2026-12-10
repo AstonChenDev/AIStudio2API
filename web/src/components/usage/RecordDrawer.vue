@@ -151,15 +151,21 @@ async function copy(kind: string, text: string): Promise<void> {
               <span
                 class="rounded px-2 py-0.5 text-xs"
                 :class="
-                  record.state === 'failed'
-                    ? 'bg-red-500/15 text-red-300'
-                    : record.state === 'cancelled'
-                      ? 'bg-gray-500/15 text-gray-300'
-                      : record.state === 'completed' || record.state === 'tool_calls'
-                        ? 'bg-green-500/15 text-green-300'
-                        : 'bg-yellow-500/15 text-yellow-300'
+                  record.capacity_rejected
+                    ? 'bg-sky-500/15 text-sky-300'
+                    : record.state === 'failed'
+                      ? 'bg-red-500/15 text-red-300'
+                      : record.state === 'cancelled'
+                        ? 'bg-gray-500/15 text-gray-300'
+                        : record.state === 'completed' || record.state === 'tool_calls'
+                          ? 'bg-green-500/15 text-green-300'
+                          : 'bg-yellow-500/15 text-yellow-300'
                 "
-                >{{ dimensionLabel('state', record.state) }}</span
+                >{{
+                  record.capacity_rejected
+                    ? t('usage.capacityRejected')
+                    : dimensionLabel('state', record.state)
+                }}</span
               >
               <span class="flex items-center gap-1.5 text-xs text-gray-400">
                 <span

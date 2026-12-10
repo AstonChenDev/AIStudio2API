@@ -2413,10 +2413,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.canceled': 'Abgebrochen',
   'usage.rateLimited': 'Ratenbegrenzt 429',
   'usage.rateLimitedShort': 'Ratenbegrenzt',
+  'usage.capacityRejected': 'Wegen Kapazität abgelehnt',
   'usage.otherErrors': 'Andere Fehler',
   'usage.successRate': 'Erfolgsquote',
   'usage.successRateHelp':
-    'Erfolgreich ÷ (Anfragen − Abbrüche durch den Client). Toolaufrufe, erreichte Ausgabelimits und Abbrüche im Upstream zählen als erfolgreich',
+    'Erfolgreich ÷ (Anfragen − Abbrüche durch den Client − kapazitätsbedingte Ablehnungen). Toolaufrufe, erreichte Ausgabelimits und Abbrüche im Upstream zählen als erfolgreich',
   'usage.tokens': 'Tokens',
   'usage.throughput': 'Aktueller Durchsatz',
   'usage.throughputHelp':
