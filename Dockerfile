@@ -24,12 +24,19 @@ COPY . .
 COPY --from=web /src/internal/webui/dist internal/webui/dist
 ARG AISTUDIO_BUILD_VERSION
 ARG AISTUDIO_BUILD_REVISION
+ARG AISTUDIO_RELEASE_CHECK_DIRECT
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build --mount=type=cache,target=/root/.cache/zig \
     target=$([ "$TARGETARCH" = arm64 ] && echo aarch64 || echo x86_64) \
     && CGO_ENABLED=1 GOOS=linux GOARCH=$TARGETARCH \
     CC="/opt/zig/zig cc -target $target-linux-musl" CXX="/opt/zig/zig c++ -target $target-linux-musl" \
     CGO_CPPFLAGS="-I/opt/spidermonkey/include -I/opt/libwebp/include" CGO_LDFLAGS="-L/opt/spidermonkey/lib -L/opt/libwebp/lib" \
-    go build -trimpath -tags netgo,osusergo -ldflags="-s -w -X github.com/Mag1cFall/AIStudio2API/internal/app.version=$AISTUDIO_BUILD_VERSION -X github.com/Mag1cFall/AIStudio2API/internal/app.sourceRevision=$AISTUDIO_BUILD_REVISION -linkmode external -extldflags '-static -Wl,--strip-all -Wl,--gc-sections'" -o /out/aistudio2api ./cmd/aistudio2api
+    go build -trimpath -tags netgo,osusergo \
+    -ldflags="-s -w \
+      -X github.com/Mag1cFall/AIStudio2API/internal/app.version=$AISTUDIO_BUILD_VERSION \
+      -X github.com/Mag1cFall/AIStudio2API/internal/app.sourceRevision=$AISTUDIO_BUILD_REVISION \
+      -X github.com/Mag1cFall/AIStudio2API/internal/app.releaseCheckDirect=$AISTUDIO_RELEASE_CHECK_DIRECT \
+      -linkmode external -extldflags '-static -Wl,--strip-all -Wl,--gc-sections'" \
+    -o /out/aistudio2api ./cmd/aistudio2api
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \

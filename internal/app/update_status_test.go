@@ -24,3 +24,17 @@ func TestSourceBuildReleaseComparison(t *testing.T) {
 		t.Fatalf("source image update mode allowed applying an upstream release: %v", err)
 	}
 }
+
+func TestReleaseCheckTransportDirect(t *testing.T) {
+	updater := &selfUpdater{proxy: func() string {
+		t.Fatal("direct release check consulted the generation proxy")
+		return ""
+	}}
+	transport, err := updater.newReleaseCheckTransport(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("release check should connect directly")
+	}
+}

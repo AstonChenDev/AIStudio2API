@@ -33,6 +33,9 @@ import (
 // releaseRepo 为 GitHub 仓库网页根地址，在线更新的跳转、Atom 订阅与发行包下载均基于此地址
 const releaseRepo = "https://github.com/Mag1cFall/AIStudio2API"
 
+// releaseCheckDirect 允许部署方让 GitHub 发行版本查询使用直连。
+var releaseCheckDirect string
+
 // releaseCheckInterval 为成功读取最新发行版本后的缓存时长
 const releaseCheckInterval = time.Hour
 
@@ -242,7 +245,7 @@ func (u *selfUpdater) statusLocked() api.UpdateStatus {
 func (u *selfUpdater) fetchRelease(ctx context.Context) (*githubRelease, string, time.Time, error) {
 	fetchCtx, cancel := context.WithTimeout(ctx, releaseCheckTimeout)
 	defer cancel()
-	transport, err := u.newTransport()
+	transport, err := u.newReleaseCheckTransport(releaseCheckDirect == "true")
 	if err != nil {
 		return nil, "", u.currentTime().Add(releaseRetryInterval).UTC(), fmt.Errorf("读取最新发行版本: %w", err)
 	}
@@ -372,6 +375,16 @@ func (c downloadCounter) Write(p []byte) (int, error) {
 	c.updater.progress.Downloaded += int64(len(p))
 	c.updater.mu.Unlock()
 	return len(p), nil
+}
+
+// newReleaseCheckTransport 根据部署配置选择 GitHub 发行版本查询的出口。
+func (u *selfUpdater) newReleaseCheckTransport(direct bool) (*http.Transport, error) {
+	if !direct {
+		return u.newTransport()
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return transport, nil
 }
 
 // newTransport 创建走管理进程出口代理的 HTTP Transport
