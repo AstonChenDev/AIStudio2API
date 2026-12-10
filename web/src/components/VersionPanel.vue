@@ -218,6 +218,12 @@ onDeactivated(() => {
             <dd class="mt-1 font-mono text-lg break-all text-white">
               {{ status?.current ?? '—' }}
             </dd>
+            <dd v-if="status?.revision" class="mt-0.5 text-xs text-gray-500">
+              {{ t('version.buildCommit') }}
+              <code class="ml-1 text-gray-300" :title="status.revision">{{
+                status.revision.slice(0, 7)
+              }}</code>
+            </dd>
           </div>
           <div v-if="status?.mode !== 'managed'">
             <dt class="text-xs text-gray-500">{{ t('version.latest') }}</dt>

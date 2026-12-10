@@ -72,7 +72,8 @@ export const messages: Record<TranslationKey, string> = {
   'section.version.description':
     '실행 중인 버전을 확인하고 GitHub 릴리스에서 온라인으로 업데이트합니다',
   'version.current': '현재 버전',
-  'version.latest': '최신 버전',
+  'version.buildCommit': '빌드 커밋',
+  'version.latest': '최신 업스트림 릴리스',
   'version.check': '업데이트 확인',
   'version.install': '{version}(으)로 업데이트',
   'version.confirm': '업데이트',

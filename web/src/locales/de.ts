@@ -72,7 +72,8 @@ export const messages: Record<TranslationKey, string> = {
   'section.version.description':
     'Laufende Version prüfen und online aus GitHub-Releases aktualisieren',
   'version.current': 'Aktuelle Version',
-  'version.latest': 'Neueste Version',
+  'version.buildCommit': 'Build-Commit',
+  'version.latest': 'Neueste Upstream-Version',
   'version.check': 'Nach Updates suchen',
   'version.install': 'Auf {version} aktualisieren',
   'version.confirm': 'Update bestätigen',

@@ -15,6 +15,7 @@ type UpdateService interface {
 // UpdateStatus 表示当前版本与 GitHub 最新发行版本
 type UpdateStatus struct {
 	Current     string          `json:"current"`
+	Revision    string          `json:"revision,omitempty"`
 	Latest      string          `json:"latest,omitempty"`
 	Available   bool            `json:"available"`
 	Mode        string          `json:"mode"`

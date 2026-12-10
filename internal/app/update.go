@@ -78,6 +78,7 @@ func (err *updateHTTPError) Error() string {
 // selfUpdater 读取最新发行版本并替换当前可执行文件
 type selfUpdater struct {
 	version    string
+	revision   string
 	mode       string
 	releaseURL string
 	executable string
@@ -98,7 +99,7 @@ type selfUpdater struct {
 // newSelfUpdater 按构建版本与运行环境创建替换 executable 的更新器
 func newSelfUpdater(version, executable string, proxy func() string, requests *requestRegistry, restart func()) *selfUpdater {
 	return &selfUpdater{
-		version: version, mode: updateMode(version), releaseURL: releaseRepo, executable: executable,
+		version: version, revision: sourceRevision, mode: updateMode(version, sourceRevision), releaseURL: releaseRepo, executable: executable,
 		proxy: proxy, requests: requests, restart: restart, now: time.Now,
 	}
 }
@@ -115,11 +116,11 @@ func (u *selfUpdater) repoURL() string {
 }
 
 // updateMode 返回更新方式：managed 由分发方更新，binary 可原地替换，container 随镜像更新，development 为源码构建
-func updateMode(version string) string {
+func updateMode(version, revision string) string {
 	if managedBy != "" {
 		return "managed"
 	}
-	if !semver.IsValid(version) || semver.Prerelease(version) != "" || semver.Build(version) != "" {
+	if revision != "" || !semver.IsValid(version) || semver.Prerelease(version) != "" || semver.Build(version) != "" {
 		return "development"
 	}
 	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
@@ -217,7 +218,7 @@ func (u *selfUpdater) ApplyUpdate(ctx context.Context) (api.UpdateStatus, error)
 
 // statusLocked 在持有锁时生成更新状态
 func (u *selfUpdater) statusLocked() api.UpdateStatus {
-	status := api.UpdateStatus{Current: u.version, Mode: u.mode, ManagedBy: managedBy, CheckedAt: u.checked, Updating: u.updating}
+	status := api.UpdateStatus{Current: u.version, Revision: u.revision, Mode: u.mode, ManagedBy: managedBy, CheckedAt: u.checked, Updating: u.updating}
 	status.LogDir, _ = filepath.Abs(filepath.Join("runtime", "logs"))
 	if u.updating {
 		progress := u.progress

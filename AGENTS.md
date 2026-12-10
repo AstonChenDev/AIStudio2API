@@ -11,5 +11,5 @@
 ## Production deployments
 
 - Release AIStudio2API to production from `AstonChenDev/AIStudio2API`, ref `refs/heads/codex/aston-dev`. Use the production host's `/opt/aistudio2api/deploy-aston-dev.sh` for deployment requests.
-- Fetch the branch, verify the intended commit, and pin the image to that commit. Keep the preceding image and Compose configuration for rollback.
+- Fetch the branch, verify the intended commit, and pin the image to that commit. Stamp the image with the newest upstream release tag contained in the deployed commit and the full fork commit SHA. Keep the preceding image and Compose configuration for rollback.
 - Preserve production configuration and runtime data. Validate HTTPS, the running revision, and generation after deployment.

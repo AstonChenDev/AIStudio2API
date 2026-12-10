@@ -72,7 +72,8 @@ export const messages: Record<TranslationKey, string> = {
   'section.version.description':
     '実行中のバージョンを確認し、GitHub のリリースからオンラインで更新します',
   'version.current': '現在のバージョン',
-  'version.latest': '最新バージョン',
+  'version.buildCommit': 'ビルドコミット',
+  'version.latest': '上流の最新リリース',
   'version.check': '更新を確認',
   'version.install': '{version} に更新',
   'version.confirm': '更新する',

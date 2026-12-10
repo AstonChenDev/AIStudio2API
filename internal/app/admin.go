@@ -2136,6 +2136,9 @@ func adminRequestStateUpdates(
 // version 是编译时写入的版本号
 var version string
 
+// sourceRevision 是源码镜像构建时写入的完整 Git 提交。
+var sourceRevision string
+
 // managedBy 是编译时写入的更新管理方，非空时在线更新由该分发方负责
 var managedBy string
 

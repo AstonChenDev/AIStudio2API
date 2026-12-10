@@ -231,6 +231,7 @@ export type ServiceTransition =
 
 export interface UpdateStatus {
   current: string
+  revision?: string
   latest?: string
   available: boolean
   mode: 'binary' | 'container' | 'development' | 'managed'
