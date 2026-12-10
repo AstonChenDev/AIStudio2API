@@ -2244,8 +2244,11 @@ export const messages = {
   'usage.capacityRejected': '容量拒绝',
   'usage.otherErrors': '其他错误',
   'usage.successRate': '成功率',
+  'usage.successRateWithCapacity': '含容量拒绝',
+  'usage.successRateWithoutCapacity': '排除容量拒绝',
+  'usage.successRateCounts': '成功 {succeeded} / 计入 {counted}',
   'usage.successRateHelp':
-    '成功 ÷（请求 − 客户端取消 − 容量拒绝）。工具调用、达到输出上限与上游终止都计为成功',
+    '两种口径都排除客户端取消。含容量拒绝反映客户端看到的成功率，排除容量拒绝反映其余请求的成功率。上游返回的 503 在两种口径下都计为失败。',
   'usage.tokens': 'Token',
   'usage.throughput': '当前吞吐',
   'usage.throughputHelp': '最近 {minutes} 分钟内平均每分钟完成的请求数与 token 数',

@@ -30,6 +30,7 @@ import {
   rateTone,
   resolveRange,
   successRate,
+  successRateDenominator,
   useUsageState,
   type RangePreset,
 } from './usage/model'
@@ -243,8 +244,27 @@ const kpis = computed(() => {
   const value = report.value
   if (value === null) return []
   const { totals, previous, buckets, recent } = value
-  const rate = successRate(totals)
-  const previousRate = successRate(previous)
+  const successRates = [
+    { label: t('usage.successRateWithCapacity'), includeCapacity: true },
+    { label: t('usage.successRateWithoutCapacity'), includeCapacity: false },
+  ].map(({ label, includeCapacity }) => {
+    const rate = successRate(totals, includeCapacity)
+    const previousRate = successRate(previous, includeCapacity)
+    return {
+      label,
+      raw: rate,
+      value: percent(rate),
+      tone: rateTone(rate),
+      counts: t('usage.successRateCounts')
+        .replace('{succeeded}', integer(totals.succeeded))
+        .replace('{counted}', integer(successRateDenominator(totals, includeCapacity))),
+      delta: delta(
+        rate === null || previousRate === null ? null : rate - previousRate,
+        (item) => t('usage.points').replace('{value}', decimal(item * 100)),
+        'up',
+      ),
+    }
+  })
   const series = (pick: (bucket: UsageStats) => number | null) =>
     buckets.map(pick).filter((item): item is number => item !== null)
   const otherErrors = totals.failed - totals.rate_limited
@@ -272,8 +292,9 @@ const kpis = computed(() => {
     {
       label: t('usage.successRate'),
       icon: 'success' as const,
-      value: percent(rate),
-      raw: rate,
+      value: '',
+      raw: null,
+      successRates,
       help: t('usage.successRateHelp'),
       details: [
         {
@@ -287,17 +308,8 @@ const kpis = computed(() => {
           tone: otherErrors > 0 ? 'text-red-400' : undefined,
         },
       ],
-      delta: delta(
-        rate === null || previousRate === null ? null : rate - previousRate,
-        (item) => t('usage.points').replace('{value}', decimal(item * 100)),
-        'up',
-      ),
-      spark: series((bucket) => {
-        const item = successRate(bucket)
-        return item === null ? null : item * 100
-      }),
+      spark: [],
       color: '#22c55e',
-      tone: rateTone(rate),
     },
     {
       label: t('usage.tokens'),
@@ -561,8 +573,42 @@ const statusOptions = computed(() =>
                 :delta="kpi.delta"
                 :spark="kpi.spark"
                 :color="kpi.color"
-                :tone="kpi.tone"
-              />
+              >
+                <template v-if="kpi.successRates" #value>
+                  <dl class="mt-2 grid grid-cols-2 divide-x divide-line">
+                    <div
+                      v-for="(rate, index) in kpi.successRates"
+                      :key="rate.label"
+                      class="min-w-0"
+                      :class="index === 0 ? 'pr-2.5' : 'pl-2.5'"
+                    >
+                      <dt class="text-xs text-gray-300">{{ rate.label }}</dt>
+                      <dd
+                        class="mt-1 text-2xl font-semibold tracking-tight tabular-nums"
+                        :class="rate.tone"
+                      >
+                        <data :value="rate.raw ?? ''">{{ rate.value }}</data>
+                      </dd>
+                      <dd class="text-xs text-gray-500 tabular-nums">{{ rate.counts }}</dd>
+                      <dd
+                        v-if="rate.delta"
+                        v-tooltip="rate.delta.help"
+                        class="mt-1 text-xs tabular-nums"
+                        :class="
+                          rate.delta.tone === 'good'
+                            ? 'text-green-400'
+                            : rate.delta.tone === 'bad'
+                              ? 'text-red-400'
+                              : 'text-gray-500'
+                        "
+                      >
+                        {{ rate.delta.text }}
+                        <span class="sr-only">{{ rate.delta.help }}</span>
+                      </dd>
+                    </div>
+                  </dl>
+                </template>
+              </KpiCard>
             </div>
             <UsageCharts
               :report="report"

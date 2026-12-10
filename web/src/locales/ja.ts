@@ -2365,8 +2365,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.capacityRejected': '容量不足で拒否',
   'usage.otherErrors': 'その他のエラー',
   'usage.successRate': '成功率',
+  'usage.successRateWithCapacity': '容量不足の拒否を含む',
+  'usage.successRateWithoutCapacity': '容量不足の拒否を除く',
+  'usage.successRateCounts': '成功 {succeeded} / 対象 {counted}',
   'usage.successRateHelp':
-    '成功 ÷（リクエスト − クライアントによるキャンセル − 容量不足で拒否）。ツール呼び出し、出力上限への到達、上流での停止は成功として数えます',
+    'どちらもクライアントによるキャンセルを除きます。拒否を含む値はクライアントから見た成功率です。上流の 503 はどちらも失敗に含まれます。',
   'usage.tokens': 'トークン',
   'usage.throughput': '現在のスループット',
   'usage.throughputHelp': '直近 {minutes} 分間に 1 分あたり平均で完了したリクエスト数とトークン数',

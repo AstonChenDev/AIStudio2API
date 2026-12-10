@@ -1970,7 +1970,8 @@ GET/DELETE /v1beta/files/{file}
 
 - `buckets` 从包含 `from` 的对齐分桶开始，空分桶补零
 - `previous` 是紧邻 `from` 之前的等长周期；`recent` 统计最近 5 分钟
-- `succeeded` 包含 `completed`、`tool_calls`、`limited` 与 `blocked`。`rate_limited` 是 HTTP 429 的失败数。发往上游前因没有账号槽位返回的 HTTP 503 计入 `requests` 和 `capacity_rejected`。成功率为 `succeeded / (requests - canceled - capacity_rejected)`，上游返回的 HTTP 503 仍计入 `failed`。
+- `succeeded` 包含 `completed`、`tool_calls`、`limited` 与 `blocked`。`rate_limited` 是 HTTP 429 的失败数。发往上游前因没有账号槽位返回的 HTTP 503 计入 `requests` 和 `capacity_rejected`。上游返回的 HTTP 503 仍计入 `failed`。
+- 用量页同时显示两种成功率。含容量拒绝为 `succeeded / (requests - canceled)`，排除容量拒绝为 `succeeded / (requests - canceled - capacity_rejected)`。两种口径使用同一时间范围与筛选条件。
 - `duration` 与 `first_event` 只统计成功请求，分位数相对误差约 0.5%
 - `groups` 按 `model`、`account`、`channel`、`protocol`、`state`、`api_key` 与 HTTP 状态码 `status` 列出全部取值；`series` 取请求数前 8 的取值，其余合并为 `other: true` 的一组
 - `options` 列出范围内出现过的维度取值，不受筛选影响

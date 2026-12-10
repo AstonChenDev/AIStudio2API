@@ -65,13 +65,15 @@ const deltaClass = computed(() => {
         <span class="sr-only">{{ delta.help }}</span>
       </span>
     </div>
-    <data
-      v-tooltip.overflow="value"
-      :value="raw ?? ''"
-      class="mt-2 block truncate text-2xl font-semibold tracking-tight tabular-nums"
-      :class="tone ?? 'text-white'"
-      >{{ value }}</data
-    >
+    <slot name="value">
+      <data
+        v-tooltip.overflow="value"
+        :value="raw ?? ''"
+        class="mt-2 block truncate text-2xl font-semibold tracking-tight tabular-nums"
+        :class="tone ?? 'text-white'"
+        >{{ value }}</data
+      >
+    </slot>
     <p class="mt-1 text-xs text-gray-500">
       <template v-for="(detail, index) in details" :key="detail.label">
         <span v-if="index > 0" aria-hidden="true"> · </span>{{ detail.label }}

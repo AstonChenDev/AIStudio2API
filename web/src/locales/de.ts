@@ -2416,8 +2416,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.capacityRejected': 'Wegen Kapazität abgelehnt',
   'usage.otherErrors': 'Andere Fehler',
   'usage.successRate': 'Erfolgsquote',
+  'usage.successRateWithCapacity': 'Mit Kapazitätsablehnungen',
+  'usage.successRateWithoutCapacity': 'Ohne Kapazitätsablehnungen',
+  'usage.successRateCounts': '{succeeded} erfolgreich / {counted} gezählt',
   'usage.successRateHelp':
-    'Erfolgreich ÷ (Anfragen − Abbrüche durch den Client − kapazitätsbedingte Ablehnungen). Toolaufrufe, erreichte Ausgabelimits und Abbrüche im Upstream zählen als erfolgreich',
+    'Beide Quoten schließen Client-Abbrüche aus. Die Quote mit Kapazitätsablehnungen entspricht der Sicht der Clients. Upstream-503-Antworten zählen bei beiden Quoten als Fehler.',
   'usage.tokens': 'Tokens',
   'usage.throughput': 'Aktueller Durchsatz',
   'usage.throughputHelp':

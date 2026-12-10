@@ -2346,8 +2346,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.capacityRejected': '용량 부족으로 거절',
   'usage.otherErrors': '기타 오류',
   'usage.successRate': '성공률',
+  'usage.successRateWithCapacity': '용량 부족 거절 포함',
+  'usage.successRateWithoutCapacity': '용량 부족 거절 제외',
+  'usage.successRateCounts': '성공 {succeeded} / 집계 {counted}',
   'usage.successRateHelp':
-    '성공 ÷ (요청 − 클라이언트 취소 − 용량 부족 거절). 도구 호출, 출력 한도 도달, 업스트림 중단은 성공으로 계산합니다',
+    '두 지표 모두 클라이언트 취소를 제외합니다. 용량 부족 거절을 포함하면 클라이언트가 보는 성공률이 표시됩니다. 업스트림 503은 두 지표에서 모두 실패로 집계됩니다.',
   'usage.tokens': '토큰',
   'usage.throughput': '현재 처리량',
   'usage.throughputHelp': '최근 {minutes}분 동안 분당 평균으로 완료된 요청 수와 토큰 수',

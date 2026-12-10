@@ -2419,8 +2419,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.capacityRejected': 'Refus pour capacité',
   'usage.otherErrors': 'Autres erreurs',
   'usage.successRate': 'Taux de réussite',
+  'usage.successRateWithCapacity': 'Refus pour capacité inclus',
+  'usage.successRateWithoutCapacity': 'Refus pour capacité exclus',
+  'usage.successRateCounts': '{succeeded} réussies / {counted} comptées',
   'usage.successRateHelp':
-    'Réussies ÷ (requêtes − annulations client − refus pour capacité). Les appels d’outils, les limites de sortie atteintes et les arrêts en amont comptent comme des réussites',
+    'Les deux taux excluent les annulations client. Le taux avec refus pour capacité reflète le résultat côté client. Les réponses 503 en amont comptent comme des échecs dans les deux taux.',
   'usage.tokens': 'Jetons',
   'usage.throughput': 'Débit actuel',
   'usage.throughputHelp':

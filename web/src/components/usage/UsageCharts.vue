@@ -179,10 +179,19 @@ const trafficSpec = computed<ChartSpec>(() => {
 
 const outcomesSpec = computed<ChartSpec>(() => {
   const buckets = props.report.buckets
-  const rateName = t('usage.successRate')
-  const rates = buckets.map((item) => {
-    const value = successRate(item)
-    return value === null ? null : Math.round(value * 1000) / 10
+  const rateLine = (
+    label: string,
+    color: string,
+    includeCapacityRejections: boolean,
+  ): ChartSeries => ({
+    name: `${t('usage.successRate')} · ${label}`,
+    type: 'line',
+    yAxisIndex: 1,
+    color,
+    data: buckets.map((item) => {
+      const value = successRate(item, includeCapacityRejections)
+      return value === null ? null : Math.round(value * 1000) / 10
+    }),
   })
   const rate = (value: number) => percent(value / 100, 0)
   const bar = (name: string, color: string, data: number[]): ChartSeries => ({
@@ -202,7 +211,7 @@ const outcomesSpec = computed<ChartSpec>(() => {
     ariaLabel: t('usage.chartOutcomes'),
     tooltip: (index, visibleSeries) =>
       buildTooltip(index, visibleSeries, (value, item) =>
-        item.name === rateName ? percent(value / 100) : integer(value),
+        item.type === 'line' ? percent(value / 100) : integer(value),
       ),
     series: [
       bar(
@@ -230,13 +239,8 @@ const outcomesSpec = computed<ChartSpec>(() => {
         otherColor,
         buckets.map((item) => item.canceled),
       ),
-      {
-        name: rateName,
-        type: 'line',
-        yAxisIndex: 1,
-        color: '#60a5fa',
-        data: rates,
-      },
+      rateLine(t('usage.successRateWithCapacity'), '#60a5fa', true),
+      rateLine(t('usage.successRateWithoutCapacity'), '#a78bfa', false),
     ],
   }
 })

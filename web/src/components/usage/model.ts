@@ -223,9 +223,20 @@ export function liveRange(range: RangePreset): boolean {
   return range !== 'yesterday' && range !== 'lastMonth' && range !== 'custom'
 }
 
-// successRate 返回排除客户端取消和容量拒绝后的成功比例
-export function successRate(stats: UsageStats): number | null {
-  const counted = stats.requests - stats.canceled - (stats.capacity_rejected ?? 0)
+// successRateDenominator 返回所选口径下计入成功率的请求数。
+export function successRateDenominator(
+  stats: UsageStats,
+  includeCapacityRejections = false,
+): number {
+  return (
+    stats.requests -
+    stats.canceled -
+    (includeCapacityRejections ? 0 : (stats.capacity_rejected ?? 0))
+  )
+}
+
+export function successRate(stats: UsageStats, includeCapacityRejections = false): number | null {
+  const counted = successRateDenominator(stats, includeCapacityRejections)
   return counted > 0 ? stats.succeeded / counted : null
 }
 

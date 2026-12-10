@@ -2377,8 +2377,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.capacityRejected': 'Capacity rejected',
   'usage.otherErrors': 'Other errors',
   'usage.successRate': 'Success rate',
+  'usage.successRateWithCapacity': 'Including capacity rejections',
+  'usage.successRateWithoutCapacity': 'Excluding capacity rejections',
+  'usage.successRateCounts': '{succeeded} succeeded / {counted} counted',
   'usage.successRateHelp':
-    'Succeeded ÷ (requests − client cancellations − capacity rejections). Tool calls, output limits and upstream stops count as succeeded',
+    'Both rates exclude client cancellations. Including capacity rejections reflects the outcome clients see. Excluding capacity rejections shows the rate for the remaining requests. Upstream 503 responses count as failures in both rates.',
   'usage.tokens': 'Tokens',
   'usage.throughput': 'Current throughput',
   'usage.throughputHelp':

@@ -2251,8 +2251,11 @@ export const messages: Record<TranslationKey, string> = {
   'usage.capacityRejected': '容量拒絕',
   'usage.otherErrors': '其他錯誤',
   'usage.successRate': '成功率',
+  'usage.successRateWithCapacity': '含容量拒絕',
+  'usage.successRateWithoutCapacity': '排除容量拒絕',
+  'usage.successRateCounts': '成功 {succeeded} / 計入 {counted}',
   'usage.successRateHelp':
-    '成功 ÷（請求 − 用戶端取消 − 容量拒絕）。工具呼叫、達到輸出上限與上游終止都算成功',
+    '兩種口徑都排除用戶端取消。含容量拒絕反映用戶端看到的成功率，排除容量拒絕反映其餘請求的成功率。上游傳回的 503 在兩種口徑下皆計為失敗。',
   'usage.tokens': 'Token',
   'usage.throughput': '目前處理量',
   'usage.throughputHelp': '最近 {minutes} 分鐘內平均每分鐘完成的請求數與 Token 數',
