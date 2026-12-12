@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import { useI18n } from '@/i18n'
 import type { Account } from '@/types'
+import AccountTierBadge from './AccountTierBadge.vue'
 import FilterMenu from './FilterMenu.vue'
-import { tierBadgeClass } from './ImportFilterBar.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -72,12 +72,7 @@ const triggerBadge = computed(() =>
       <span class="min-w-0 flex-1">
         <span class="flex min-w-0 items-center gap-1.5">
           <span v-tooltip.overflow="label(value)" class="min-w-0 truncate">{{ label(value) }}</span>
-          <span
-            v-if="tier(value)"
-            class="shrink-0 rounded border px-1.5 text-xs font-medium"
-            :class="tierBadgeClass(tier(value))"
-            >{{ tier(value) }}</span
-          >
+          <AccountTierBadge v-if="tier(value)" :tier="tier(value)" />
           <span
             v-if="props.mark?.(value)"
             v-tooltip="props.mark!(value)!.tip"

@@ -16,6 +16,7 @@ import {
   type QuotaStatus,
 } from '@/quota'
 import type { Account, Cooldown, Model, UsagePair } from '@/types'
+import AccountTierBadge from '../AccountTierBadge.vue'
 import DisclosureChevron from '../DisclosureChevron.vue'
 import HelpHint from '../HelpHint.vue'
 import UiCollapse from '../UiCollapse.vue'
@@ -100,6 +101,7 @@ interface Detail {
 interface Row {
   id: string
   name: string
+  account?: Account
   // code 是名称下的灰字，模型名与 ID 不同时为模型 ID
   code: string
   // state 是账户本身不可用时的状态文字，其余为空
@@ -434,9 +436,12 @@ function hideRow(id: string): void {
                     </button>
                     <span v-else class="w-4 shrink-0"></span>
                     <div class="min-w-0 flex-1">
-                      <span v-tooltip.overflow="row.name" class="block truncate text-gray-200">{{
-                        row.name
-                      }}</span>
+                      <div class="flex items-center gap-x-1.5 gap-y-0.5 max-sm:flex-wrap">
+                        <span v-tooltip.overflow="row.name" class="truncate text-gray-200">{{
+                          row.name
+                        }}</span>
+                        <AccountTierBadge v-if="row.account" :tier="row.account.benefit_tier" />
+                      </div>
                       <code
                         v-if="row.code"
                         v-tooltip.overflow="row.code"
@@ -506,22 +511,34 @@ function hideRow(id: string): void {
                 <td colspan="6" class="p-0">
                   <UiCollapse :open="expanded.has(row.id)" @closed="hideRow(row.id)">
                     <ul
-                      class="max-h-56 overflow-y-auto py-1 pr-4 pl-4 [scrollbar-gutter:stable] sm:pl-11"
+                      class="@container max-h-56 overflow-y-auto py-1 pr-4 pl-4 [scrollbar-gutter:stable] sm:pl-11"
                     >
                       <li
                         v-for="detail in row.details"
                         :key="detail.key"
-                        class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 py-1.5 text-gray-400 sm:grid-cols-[minmax(0,16rem)_auto_minmax(0,1fr)]"
+                        class="grid items-center gap-x-3 gap-y-1 py-1.5 text-gray-400"
+                        :class="
+                          view === 'model'
+                            ? 'grid-cols-[auto_minmax(0,1fr)] @sm:grid-cols-[minmax(0,1fr)_auto_auto] @3xl:grid-cols-[minmax(0,16rem)_auto_auto_minmax(0,1fr)]'
+                            : 'grid-cols-[minmax(0,1fr)_auto] @3xl:grid-cols-[minmax(0,16rem)_auto_minmax(0,1fr)]'
+                        "
                       >
-                        <span v-tooltip.overflow="detail.label" class="truncate text-gray-200">{{
-                          detail.label
-                        }}</span>
+                        <span
+                          v-tooltip.overflow="detail.label"
+                          class="truncate text-gray-200"
+                          :class="{ '@max-sm:col-span-full': view === 'model' }"
+                          >{{ detail.label }}</span
+                        >
+                        <AccountTierBadge
+                          v-if="view === 'model'"
+                          :tier="detail.entry.account.benefit_tier"
+                        />
                         <span
                           class="justify-self-start rounded px-1.5 py-0.5"
                           :class="entryTone(detail.entry)"
                           >{{ entryLabel(detail.entry) }}</span
                         >
-                        <span class="truncate tabular-nums max-sm:col-span-2">
+                        <span class="truncate tabular-nums @max-3xl:col-span-full">
                           {{
                             t('quota.recoversAt').replace(
                               '{time}',

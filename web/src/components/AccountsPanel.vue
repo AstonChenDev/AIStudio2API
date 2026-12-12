@@ -47,15 +47,12 @@ import type { IconName } from '@/icons'
 import AccountEnvironmentFields from './AccountEnvironmentFields.vue'
 import AccountModelsDialog from './AccountModelsDialog.vue'
 import AccountExits from './AccountExits.vue'
+import AccountTierBadge from './AccountTierBadge.vue'
 import AutoDismissRow from './AutoDismissRow.vue'
 import CamoufoxProgressBar from './CamoufoxProgressBar.vue'
 import DetailDialog from './DetailDialog.vue'
 import DisclosureChevron from './DisclosureChevron.vue'
-import ImportFilterBar, {
-  isProTier,
-  tierBadgeClass,
-  type ImportFilterKind,
-} from './ImportFilterBar.vue'
+import ImportFilterBar, { isProTier, type ImportFilterKind } from './ImportFilterBar.vue'
 import LinkedText from './LinkedText.vue'
 import LoginViewer from './LoginViewer.vue'
 import StagedRefreshIcon from './StagedRefreshIcon.vue'
@@ -662,7 +659,6 @@ function accountSummary(account: Account): string {
   const joined = sort.value.key === 'added' ? addedDateText(account) : ''
   return [
     ...(joined ? [joined] : []),
-    account.benefit_tier === 'Unknown' ? t('accounts.tierUnknown') : account.benefit_tier,
     account.egress ? maskedProxy(account.egress) : t('accounts.direct'),
     account.locale,
     account.timezone,
@@ -2018,27 +2014,27 @@ watch(
                     >{{ account.note }}</span
                   >
                 </div>
-                <div
-                  class="flex min-w-0 items-center gap-1.5"
-                  :class="{ 'max-lg:hidden': account.transition }"
-                >
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <AccountTierBadge :tier="account.benefit_tier" />
+                  <span
+                    v-if="account.transition"
+                    class="truncate text-xs text-gray-400 lg:hidden"
+                    >{{ transitionOperation(account) }}</span
+                  >
                   <span
                     v-tooltip.overflow="accountSummary(account)"
                     class="min-w-0 truncate text-xs text-gray-500"
+                    :class="{ 'max-lg:hidden': account.transition }"
                     >{{ accountSummary(account) }}</span
                   >
                   <span
                     v-if="account.device_bound_session && account.state !== 'auth_required'"
                     v-tooltip="t('accounts.deviceBoundHint')"
                     class="shrink-0 rounded border border-amber-500/35 bg-amber-500/10 px-1.5 text-xs text-amber-300"
+                    :class="{ 'max-lg:hidden': account.transition }"
                     >{{ t('accounts.deviceBoundShort') }}</span
                   >
                 </div>
-                <span
-                  v-if="account.transition"
-                  class="block truncate text-xs text-gray-400 lg:hidden"
-                  >{{ transitionOperation(account) }}</span
-                >
                 <template
                   v-if="
                     downloadingRelogins.has(account.id) || downloadingVerifications.has(account.id)
@@ -2651,12 +2647,10 @@ watch(
                       <span v-if="profile.imported" class="text-xs text-gray-400">{{
                         t('accounts.alreadyImported')
                       }}</span>
-                      <span
+                      <AccountTierBadge
                         v-if="chromeTierOf(profile)"
-                        class="rounded border px-1.5 text-xs font-medium"
-                        :class="tierBadgeClass(chromeTierOf(profile))"
-                        >{{ chromeTierOf(profile) }}</span
-                      >
+                        :tier="chromeTierOf(profile)"
+                      />
                       <span
                         v-else-if="chromeCheckingIDs.has(profile.id)"
                         class="text-xs text-gray-400"
@@ -2885,12 +2879,10 @@ watch(
                         <span v-if="candidate.imported" class="text-xs text-gray-400">{{
                           t('accounts.alreadyImported')
                         }}</span>
-                        <span
+                        <AccountTierBadge
                           v-if="candidate.benefit_tier"
-                          class="rounded border px-1.5 text-xs font-medium"
-                          :class="tierBadgeClass(candidate.benefit_tier)"
-                          >{{ candidate.benefit_tier }}</span
-                        >
+                          :tier="candidate.benefit_tier"
+                        />
                       </span>
                     </label>
                   </div>
@@ -3106,12 +3098,7 @@ watch(
                       <span v-if="browser.imported" class="text-xs text-gray-400">{{
                         t('accounts.alreadyImported')
                       }}</span>
-                      <span
-                        v-if="browser.benefit_tier"
-                        class="rounded border px-1.5 text-xs font-medium"
-                        :class="tierBadgeClass(browser.benefit_tier)"
-                        >{{ browser.benefit_tier }}</span
-                      >
+                      <AccountTierBadge v-if="browser.benefit_tier" :tier="browser.benefit_tier" />
                     </span>
                   </label>
                 </div>

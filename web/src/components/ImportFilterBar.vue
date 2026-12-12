@@ -6,20 +6,6 @@ export type { ImportFilterKind }
 export function isProTier(tier?: string): boolean {
   return tier === 'Ultra' || tier === 'Pro' || tier === 'Plus'
 }
-
-// tierBadgeClass 返回权益胶囊在深浅色主题下均满足对比度的样式类
-export function tierBadgeClass(tier?: string): string {
-  switch (tier) {
-    case 'Ultra':
-      return 'border-amber-500/40 bg-amber-500/12 text-amber-300'
-    case 'Pro':
-      return 'border-blue-500/40 bg-blue-500/12 text-blue-300'
-    case 'Plus':
-      return 'border-green-500/40 bg-green-500/12 text-green-300'
-    default:
-      return 'border-line bg-raised text-gray-400'
-  }
-}
 </script>
 
 <script setup lang="ts">
