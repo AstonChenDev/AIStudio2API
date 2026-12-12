@@ -22,24 +22,29 @@ func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
 	}
 	now := time.Now().Add(-time.Hour)
 	dayStart, nextDay := localDay(now.UnixMilli())
-	store.Record(Row{ID: "ok", Time: now, Status: http.StatusOK, State: "completed", InputTokens: 7, TotalTokens: 10})
+	store.Record(Row{
+		ID: "ok", Time: now, Status: http.StatusOK, State: "completed", InputTokens: 7, TotalTokens: 10,
+		LastOutput: 900 * time.Millisecond, FirstOutputTokens: 2, OutputChunks: 3,
+		ReasoningChunks: 1, MaxChunkGap: 150 * time.Millisecond,
+	})
 	store.Record(Row{ID: "canceled", Time: now, Status: 499, State: "cancelled"})
 
 	failure := Row{Time: now, Model: "flash", Status: http.StatusServiceUnavailable, State: "failed", Error: capacityRejectionMessage}
 	capacity := failure
 	capacity.ID = "capacity"
+	capacity.NonStream = true
 	capacity.UpstreamCalls = []api.UpstreamCall{}
 	store.Record(capacity)
 	store.Record(capacity)
 
 	upstream := failure
 	upstream.ID, upstream.Error = "upstream", "AI Studio GenerateContent returned HTTP 503"
-	upstream.UpstreamCalls = []api.UpstreamCall{{}}
+	upstream.UpstreamCalls = []api.UpstreamCall{{Account: "a", State: "failed"}}
 	store.Record(upstream)
 
 	failedOver := failure
 	failedOver.ID = "failover-with-upstream"
-	failedOver.UpstreamCalls = []api.UpstreamCall{{}}
+	failedOver.UpstreamCalls = []api.UpstreamCall{{Account: "a", State: "failed"}}
 	store.Record(failedOver)
 
 	attempted := failure
@@ -67,6 +72,15 @@ func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
 				t.Fatalf("source %v statistics: %+v", source, stats)
 			}
 		}
+		pairs, err := store.usagePairAttempts(t.Context(), api.UsageQuery{
+			From: time.UnixMilli(dayStart), To: time.UnixMilli(nextDay),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pairs) != 1 || pairs[0].Requests != 2 || pairs[0].Failed != 2 || pairs[0].CapacityRejected != 0 {
+			t.Fatalf("upstream calls: %+v", pairs)
+		}
 		page, err := store.Records(t.Context(), api.UsageRecordQuery{
 			From: time.UnixMilli(dayStart), To: time.UnixMilli(nextDay), Limit: 20,
 		})
@@ -77,8 +91,12 @@ func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
 			t.Fatalf("got %d records", len(page.Items))
 		}
 		for _, item := range page.Items {
-			if item.CapacityRejected != (item.ID == capacity.ID) {
-				t.Fatalf("record %s capacity flag: %v", item.ID, item.CapacityRejected)
+			if item.CapacityRejected != (item.ID == capacity.ID) || item.NonStream != (item.ID == capacity.ID) {
+				t.Fatalf("record %s capacity=%v nonStream=%v", item.ID, item.CapacityRejected, item.NonStream)
+			}
+			if item.ID == "ok" && (item.LastOutputMS != 900 || item.FirstOutputTokens != 2 ||
+				item.OutputChunks != 3 || item.ReasoningChunks != 1 || item.MaxChunkGapMS != 150) {
+				t.Fatalf("output metrics: %+v", item)
 			}
 		}
 	}
@@ -88,7 +106,11 @@ func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertUsage(store)
-	for _, table := range rollupTables {
+	// 旧账本的请求汇总没有容量拒绝列，也没有单独的上游调用汇总表。
+	if _, err := store.db.Exec(`DROP TABLE attempt_hours; DROP TABLE attempt_days`); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"hours", "days"} {
 		if _, err := store.db.Exec(`ALTER TABLE ` + table + ` DROP COLUMN capacity_rejected`); err != nil {
 			t.Fatal(err)
 		}

@@ -17,13 +17,13 @@ import (
 // exportColumns 是请求记录与 CSV 导出共用的明细列
 const exportColumns = `r.id, r.time, r.protocol, r.path, r.model, r.account, r.channel, r.api_key, r.status, r.state,
  r.duration_ms, r.first_event_ms, r.queue_ms, r.input_tokens, r.cached_tokens, r.reasoning_tokens, r.reply_tokens, r.total_tokens,
- r.tool_calls, r.reply_tool, r.reply_tool_calls, r.reply_tool_continuations, r.error, r.attempts, r.proof_ms, r.proof_lock_ms, r.proof_interaction_ms, r.proof_refresh_ms, r.proof_compute_ms`
+ r.tool_calls, r.reply_tool, r.reply_tool_calls, r.reply_tool_continuations, r.error, r.attempts, r.proof_ms, r.proof_lock_ms, r.proof_interaction_ms, r.proof_refresh_ms, r.proof_compute_ms,
+ r.last_output_ms, r.first_output_tokens, r.output_chunks, r.reasoning_chunks, r.max_chunk_gap_ms, r.non_stream`
 
 // recordColumns 是请求记录查询读取的列，附加正文和容量拒绝标记。
 const recordColumns = exportColumns + `,
  EXISTS(SELECT 1 FROM request_bodies b WHERE b.id = r.id), ` + capacityRejectionSQL
 
-// recordFilter 返回请求记录的范围、维度筛选、状态码与关键字条件
 func recordFilter(query api.UsageRecordQuery) (string, []any) {
 	clause, args := filterSQL(query.Filters)
 	clause = ` WHERE r.time >= ? AND r.time < ?` + strings.ReplaceAll(clause, " AND ", " AND r.")
@@ -40,27 +40,31 @@ func recordFilter(query api.UsageRecordQuery) (string, []any) {
 	return clause, args
 }
 
-// exportScanTargets 返回 exportColumns 对应的扫描目标，供明细查询与 CSV 导出共用。
-func exportScanTargets(record *api.UsageRecord, at *int64, replyTool *int, attempts *string) []any {
-	return append(make([]any, 0, 31),
+// exportScanTargets 返回与 exportColumns 顺序一致的 35 列扫描目标
+//
+// 底层预留 2 位容量供 scanRecord 追加正文和容量拒绝标记，与 ExportRecords 共用同一列顺序
+func exportScanTargets(record *api.UsageRecord, at *int64, replyTool *int, attempts *string, nonStream *int) []any {
+	return append(make([]any, 0, 37),
 		&record.ID, at, &record.Protocol, &record.Path, &record.Model, &record.Account, &record.Channel, &record.APIKey,
 		&record.Status, &record.State, &record.DurationMS, &record.FirstEventMS, &record.QueueMS, &record.InputTokens, &record.CachedTokens,
 		&record.ReasoningTokens, &record.ReplyTokens, &record.TotalTokens, &record.ToolCalls, replyTool, &record.ReplyToolCalls, &record.ReplyToolContinuations,
 		&record.Error, attempts,
 		&record.ProofMS, &record.ProofPhases.LockMS, &record.ProofPhases.InteractionMS, &record.ProofPhases.RefreshMS, &record.ProofPhases.ComputeMS,
+		&record.LastOutputMS, &record.FirstOutputTokens, &record.OutputChunks, &record.ReasoningChunks, &record.MaxChunkGapMS, nonStream,
 	)
 }
 
-// scanRecord 读取一条请求记录
 func scanRecord(rows *sql.Rows) (api.UsageRecord, error) {
 	var record api.UsageRecord
 	var at int64
 	var replyTool int
+	var nonStream int
 	var attempts string
-	if err := rows.Scan(append(exportScanTargets(&record, &at, &replyTool, &attempts), &record.HasBody, &record.CapacityRejected)...); err != nil {
+	if err := rows.Scan(append(exportScanTargets(&record, &at, &replyTool, &attempts, &nonStream), &record.HasBody, &record.CapacityRejected)...); err != nil {
 		return record, err
 	}
 	record.ReplyTool = replyTool != 0
+	record.NonStream = nonStream != 0
 	record.Time = time.UnixMilli(at).UTC()
 	if err := json.Unmarshal([]byte(attempts), &record.Attempts); err != nil {
 		return record, err
@@ -100,14 +104,13 @@ func (store *Store) Records(ctx context.Context, query api.UsageRecordQuery) (ap
 	return page, nil
 }
 
-// csvHeader 是导出文件的列名
 var csvHeader = []string{
 	"time", "id", "protocol", "path", "model", "account", "channel", "api_key", "status", "state", "duration_ms", "first_event_ms",
 	"queue_ms", "input_tokens", "cached_tokens", "reasoning_tokens", "reply_tokens", "total_tokens", "tool_calls", "reply_tool", "reply_tool_calls", "reply_tool_continuations", "error", "attempts",
 	"proof_ms", "proof_lock_ms", "proof_interaction_ms", "proof_refresh_ms", "proof_compute_ms",
+	"last_output_ms", "first_output_tokens", "output_chunks", "reasoning_chunks", "max_chunk_gap_ms", "non_stream",
 }
 
-// milliseconds 以整数写出毫秒数
 func milliseconds(value float64) string {
 	return strconv.FormatFloat(value, 'f', 0, 64)
 }
@@ -138,10 +141,11 @@ func (store *Store) ExportRecords(ctx context.Context, query api.UsageRecordQuer
 	var record api.UsageRecord
 	var at int64
 	var replyTool int
+	var nonStream int
 	var attempts string
-	dest := exportScanTargets(&record, &at, &replyTool, &attempts)
+	dest := exportScanTargets(&record, &at, &replyTool, &attempts, &nonStream)
 	for rows.Next() {
-		record, at, replyTool, attempts = api.UsageRecord{}, 0, 0, ""
+		record, at, replyTool, nonStream, attempts = api.UsageRecord{}, 0, 0, 0, ""
 		if err := rows.Scan(dest...); err != nil {
 			return errors.Join(err, rows.Close())
 		}
@@ -177,6 +181,12 @@ func (store *Store) ExportRecords(ctx context.Context, query api.UsageRecordQuer
 		line[26] = milliseconds(record.ProofPhases.InteractionMS)
 		line[27] = milliseconds(record.ProofPhases.RefreshMS)
 		line[28] = milliseconds(record.ProofPhases.ComputeMS)
+		line[29] = strconv.FormatInt(record.LastOutputMS, 10)
+		line[30] = strconv.FormatInt(record.FirstOutputTokens, 10)
+		line[31] = strconv.Itoa(record.OutputChunks)
+		line[32] = strconv.Itoa(record.ReasoningChunks)
+		line[33] = strconv.FormatInt(record.MaxChunkGapMS, 10)
+		line[34] = strconv.FormatBool(nonStream != 0)
 		if err := writer.Write(line); err != nil {
 			return errors.Join(err, rows.Close())
 		}
