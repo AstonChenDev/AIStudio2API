@@ -693,7 +693,7 @@ Process environment variables override the same keys in `.env`, and those settin
 | `MAX_ACTIVE_WORKERS` | `20`, `10` with Camoufox | Maximum workers active during peak load |
 | `WARM_STARTUP_CONCURRENCY` | `5` | Camoufox workers started concurrently during prewarming and on-demand scaling (local preparation runs in parallel, page navigation is staggered per egress and parallel across egresses); unlimited with `WAA_BACKEND=spidermonkey` |
 | `PER_ACCOUNT_CONCURRENCY` | `2` | Concurrent requests allowed per account |
-| `DISABLE_REQUEST_QUEUE` | `false` | Disable the request queue. Return HTTP 503 immediately when the requested model has no available account slot |
+| `DISABLE_REQUEST_QUEUE` | `false` | Disable queuing. If regular slots are busy or unavailable, Playground generation may try one idle account with a model-specific plan limit after backoff. Return HTTP 503 immediately if no eligible slot is free. |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` rotates across available accounts by least-recently-used (attachments do not pin an account); `fill-first` reuses accounts in order |
 | `ACCOUNT_ORDER` | empty | Accounts `fill-first` uses in order, comma-separated; unlisted accounts follow in ID order. Also adjustable on the Settings page |
 | `MAX_ACCOUNT_SWITCHES` | `3` | How many times a request moves to another account after a non-quota upstream error such as 403 or 5xx; `0` disables switching |

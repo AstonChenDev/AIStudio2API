@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/internal/api"
+	"github.com/Mag1cFall/AIStudio2API/internal/sqlitedb"
 )
 
 func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
@@ -106,16 +107,24 @@ func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertUsage(store)
+	// 先等待后台清理退出，再单独构造旧账本，避免清理与删表并发。
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, _, err := sqlitedb.Open(path, schema, statementCache, rollupTables...)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// 旧账本的请求汇总没有容量拒绝列，也没有单独的上游调用汇总表。
-	if _, err := store.db.Exec(`DROP TABLE attempt_hours; DROP TABLE attempt_days`); err != nil {
+	if _, err := db.Exec(`DROP TABLE attempt_hours; DROP TABLE attempt_days`); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range []string{"hours", "days"} {
-		if _, err := store.db.Exec(`ALTER TABLE ` + table + ` DROP COLUMN capacity_rejected`); err != nil {
+		if _, err := db.Exec(`ALTER TABLE ` + table + ` DROP COLUMN capacity_rejected`); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Close(); err != nil {
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 

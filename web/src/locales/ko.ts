@@ -2467,7 +2467,7 @@ export const messages: Record<TranslationKey, string> = {
   'usage.retry': '다시 시도',
   'quota.title': '계정 풀 할당량',
   'quota.help':
-    '여기에는 서비스 자체 기록이 표시됩니다. 오늘 요청은 태평양 시간 자정(할당일)부터 집계합니다. 쿨다운과 소진은 업스트림이 반환한 한도 오류에서 오며, 복구 시간이 되면 계정이 자동으로 다시 선택 대상이 됩니다. 일일 한도는 태평양 시간 자정에, 요금제 한도는 업스트림이 명시한 시간에 복구됩니다. 모든 계정이 제한되어도 요청은 제한된 계정으로 차례로 전송되며, 짧은 요청은 완료될 수 있습니다.',
+    '요청 집계와 일일 한도 초기화는 태평양 시간 자정 기준입니다. 할당량은 서비스 응답으로 추정합니다. 요금제 한도에 도달해도 일부 요청은 성공할 수 있습니다. 대기열을 끄고 일반 계정에 여유가 없으면 재시도 대기 시간이 끝난 제한 계정 하나만 시도합니다.',
   'quota.quotaDay': '할당일 {start}부터, 일일 한도 {reset} 복구({relative})',
   'quota.accounts': '계정 {total}개, 요청을 받을 수 있는 계정 {usable}개',
   'quota.legend': '범례',
@@ -2481,10 +2481,11 @@ export const messages: Record<TranslationKey, string> = {
   'quota.recovery': '가장 가까운 복구',
   'quota.statusAvailable': '사용 가능',
   'quota.statusCooling': '쿨다운 중',
+  'quota.statusLimited': '제한됨',
   'quota.statusExhausted': '소진',
   'quota.statusUnavailable': '사용 불가',
   'quota.barHelp':
-    '사용 가능 {available} · 쿨다운 중 {cooling} · 소진 {exhausted} · 사용 불가 {unavailable}',
+    '사용 가능 {available} · 쿨다운 중 {cooling} · 제한됨 {limited} · 소진 {exhausted} · 사용 불가 {unavailable}',
   'quota.recoversAt': '{time} 복구',
   'quota.accountToday': '오늘 요청 {count}회',
   'quota.othersAvailable': '나머지 계정 {count}개 사용 가능',

@@ -2541,7 +2541,7 @@ export const messages: Record<TranslationKey, string> = {
   'usage.retry': 'Erneut versuchen',
   'quota.title': 'Kontingent des Kontopools',
   'quota.help':
-    'Diese Ansicht zeigt die Aufzeichnungen des Dienstes: Die heutigen Anfragen zählen ab Mitternacht pazifischer Zeit (Kontingenttag); Cooldowns und Ausschöpfung stammen aus Limitfehlern des Upstreams, und Konten nehmen zum Zurücksetzungszeitpunkt automatisch wieder an der Auswahl teil; Tageslimits werden um Mitternacht pazifischer Zeit zurückgesetzt, Tariflimits zu dem vom Upstream genannten Zeitpunkt. Sind alle Konten eingeschränkt, gehen Anfragen trotzdem der Reihe nach an die eingeschränkten Konten, und kürzere Anfragen können durchlaufen.',
+    'Die Zählung und das Tageslimit beginnen um Mitternacht pazifischer Zeit neu. Die Schätzung beruht auf Anbieterantworten. Trotz Tariflimit können Anfragen gelingen. Ohne Warteschlange und freien regulären Platz kann jede Anfrage nach Ablauf der Wartezeit ein begrenztes Konto versuchen.',
   'quota.quotaDay': 'Kontingenttag ab {start}; Tageslimits zurück {reset} ({relative})',
   'quota.accounts': '{total} Konten, {usable} können Anfragen annehmen',
   'quota.legend': 'Legende',
@@ -2555,10 +2555,11 @@ export const messages: Record<TranslationKey, string> = {
   'quota.recovery': 'Nächste Zurücksetzung',
   'quota.statusAvailable': 'Verfügbar',
   'quota.statusCooling': 'Im Cooldown',
+  'quota.statusLimited': 'Begrenzt',
   'quota.statusExhausted': 'Ausgeschöpft',
   'quota.statusUnavailable': 'Nicht verfügbar',
   'quota.barHelp':
-    'Verfügbar {available} · Im Cooldown {cooling} · Ausgeschöpft {exhausted} · Nicht verfügbar {unavailable}',
+    'Verfügbar {available} · Im Cooldown {cooling} · Begrenzt {limited} · Ausgeschöpft {exhausted} · Nicht verfügbar {unavailable}',
   'quota.recoversAt': 'Zurück {time}',
   'quota.accountToday': 'Heute {count} Anfragen',
   'quota.othersAvailable': '{count} weitere Konten verfügbar',

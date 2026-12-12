@@ -2543,7 +2543,7 @@ export const messages: Record<TranslationKey, string> = {
   'usage.retry': 'Réessayer',
   'quota.title': 'Quota du pool de comptes',
   'quota.help':
-    "Cette vue affiche les relevés du service : les requêtes du jour sont comptées depuis minuit, heure du Pacifique (jour quota) ; les refroidissements et épuisements proviennent des erreurs de limite renvoyées en amont, et les comptes reviennent automatiquement dans la sélection à l'heure de rétablissement ; les limites quotidiennes se rétablissent à minuit, heure du Pacifique, et les limites d'abonnement à l'heure indiquée en amont. Quand tous les comptes sont limités, les requêtes sont quand même envoyées tour à tour aux comptes limités, et les requêtes courtes peuvent aboutir.",
+    'Le décompte commence à minuit, heure du Pacifique. Les estimations se fondent sur les réponses du fournisseur. Certaines requêtes peuvent aboutir malgré la limite du forfait. Sans file et sans créneau libre, un seul compte limité peut être essayé après le délai de reprise. Les limites quotidiennes sont réinitialisées à minuit, heure du Pacifique.',
   'quota.quotaDay':
     'Jour quota depuis {start} ; limites quotidiennes rétablies {reset} ({relative})',
   'quota.accounts': '{total} comptes, {usable} peuvent recevoir des requêtes',
@@ -2558,10 +2558,11 @@ export const messages: Record<TranslationKey, string> = {
   'quota.recovery': 'Prochain rétablissement',
   'quota.statusAvailable': 'Disponible',
   'quota.statusCooling': 'En refroidissement',
+  'quota.statusLimited': 'Limité',
   'quota.statusExhausted': 'Épuisé',
   'quota.statusUnavailable': 'Indisponible',
   'quota.barHelp':
-    'Disponibles {available} · En refroidissement {cooling} · Épuisés {exhausted} · Indisponibles {unavailable}',
+    'Disponibles {available} · En refroidissement {cooling} · Limité {limited} · Épuisés {exhausted} · Indisponibles {unavailable}',
   'quota.recoversAt': 'Rétabli {time}',
   'quota.accountToday': "{count} requêtes aujourd'hui",
   'quota.othersAvailable': '{count} autres comptes disponibles',

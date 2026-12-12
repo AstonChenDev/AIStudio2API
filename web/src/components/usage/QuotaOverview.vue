@@ -50,6 +50,7 @@ const showRest = ref(false)
 const segments: { status: QuotaStatus; color: string; label: () => string }[] = [
   { status: 'available', color: 'bg-green-500', label: () => t('quota.statusAvailable') },
   { status: 'cooling', color: 'bg-yellow-400', label: () => t('quota.statusCooling') },
+  { status: 'limited', color: 'bg-orange-400', label: () => t('quota.statusLimited') },
   { status: 'exhausted', color: 'bg-red-500', label: () => t('quota.statusExhausted') },
   { status: 'unavailable', color: 'bg-line-strong', label: () => t('quota.statusUnavailable') },
 ]
@@ -106,6 +107,7 @@ interface Row {
   total: number
   available: number
   cooling: number
+  limited: number
   exhausted: number
   unavailable: number
   recovery: number
@@ -128,7 +130,7 @@ const modelRows = computed<Row[]>(() =>
     const usage = todayByModel.value.get(model.id)
     const name = names.value.get(model.id) ?? model.id
     const details = model.entries
-      .filter((entry) => entry.status === 'cooling' || entry.status === 'exhausted')
+      .filter((entry) => entry.status !== 'available' && entry.status !== 'unavailable')
       .map((entry) => ({
         key: entry.account.id,
         label: entry.account.label,
@@ -148,15 +150,15 @@ const modelRows = computed<Row[]>(() =>
   }),
 )
 
-const active = (row: Row) => row.requests > 0 || row.cooling + row.exhausted > 0
+const restricted = (row: Row) => row.cooling + row.limited + row.exhausted
+const active = (row: Row) => row.requests > 0 || restricted(row) > 0
 
 const activeRows = computed(() =>
   modelRows.value
     .filter(active)
     .sort(
       (left, right) =>
-        (right.cooling + right.exhausted) / right.total -
-          (left.cooling + left.exhausted) / left.total ||
+        restricted(right) / right.total - restricted(left) / left.total ||
         right.requests - left.requests ||
         (catalogOrder.value.get(left.id) ?? Infinity) -
           (catalogOrder.value.get(right.id) ?? Infinity),
@@ -202,7 +204,7 @@ const accountRows = computed<Row[]>(() =>
     .sort(
       (left, right) =>
         Number(left.state !== '') - Number(right.state !== '') ||
-        right.cooling + right.exhausted - (left.cooling + left.exhausted) ||
+        restricted(right) - restricted(left) ||
         right.requests - left.requests ||
         left.name.localeCompare(right.name),
     ),
@@ -237,6 +239,7 @@ function barTitle(row: Row): string {
   return t('quota.barHelp')
     .replace('{available}', String(row.available))
     .replace('{cooling}', String(row.cooling))
+    .replace('{limited}', String(row.limited))
     .replace('{exhausted}', String(row.exhausted))
     .replace('{unavailable}', String(row.unavailable))
 }
@@ -260,7 +263,7 @@ function modelRest(available: number, unavailable: number, entries: QuotaEntry[]
   return parts.join('；')
 }
 
-const expandable = (row: Row) => row.cooling + row.exhausted > 0
+const expandable = (row: Row) => restricted(row) > 0
 
 function accountStateKey(account: Account): TranslationKey {
   if (!account.enabled) return 'state.disabled'
@@ -271,13 +274,13 @@ function accountStateKey(account: Account): TranslationKey {
 
 function entryLabel(entry: QuotaEntry): string {
   const category = splitReason(entry.cooldown?.reason).category
-  const status =
-    entry.status === 'exhausted' ? t('quota.statusExhausted') : t('quota.statusCooling')
+  const status = segments.find((segment) => segment.status === entry.status)!.label()
   return category ? `${status} · ${logText(category)}` : status
 }
 
 // entryTone 返回明细中额度状态徽标的色调，与用量记录的结果徽标一致
 function entryTone(entry: QuotaEntry): string {
+  if (entry.status === 'limited') return 'bg-orange-400/15 text-orange-300'
   return entry.status === 'exhausted'
     ? 'bg-red-500/15 text-red-300'
     : 'bg-yellow-500/15 text-yellow-300'
@@ -370,7 +373,7 @@ function hideRow(id: string): void {
     </p>
     <template v-else>
       <div class="max-h-[min(26rem,48vh)] overflow-auto [scrollbar-gutter:stable]">
-        <table class="w-full text-left text-xs whitespace-nowrap sm:min-w-[31rem]">
+        <table class="w-full text-left text-xs whitespace-nowrap sm:min-w-[35rem]">
           <thead class="sticky top-0 z-10 bg-panel align-bottom text-gray-500">
             <tr>
               <th scope="col" class="px-4 py-2 font-normal">
@@ -389,6 +392,12 @@ function hideRow(id: string): void {
                 scope="col"
                 class="px-2 py-2 text-right font-normal break-keep whitespace-normal max-sm:hidden sm:w-14"
               >
+                {{ t('quota.statusLimited') }}
+              </th>
+              <th
+                scope="col"
+                class="px-2 py-2 text-right font-normal break-keep whitespace-normal max-sm:hidden sm:w-14"
+              >
                 {{ t('quota.statusExhausted') }}
               </th>
               <th
@@ -401,7 +410,7 @@ function hideRow(id: string): void {
           </thead>
           <tbody>
             <tr v-if="visibleRows.length === 0" class="border-t border-line/60">
-              <td colspan="5" class="px-4 py-5 text-center text-gray-500">{{ t('quota.idle') }}</td>
+              <td colspan="6" class="px-4 py-5 text-center text-gray-500">{{ t('quota.idle') }}</td>
             </tr>
             <template v-for="row in visibleRows" :key="row.id">
               <tr
@@ -473,6 +482,12 @@ function hideRow(id: string): void {
                 </td>
                 <td
                   class="px-2 py-2 text-right tabular-nums max-sm:hidden"
+                  :class="row.limited ? 'text-orange-300' : 'text-gray-600'"
+                >
+                  {{ row.limited || '—' }}
+                </td>
+                <td
+                  class="px-2 py-2 text-right tabular-nums max-sm:hidden"
                   :class="row.exhausted ? 'text-red-400' : 'text-gray-600'"
                 >
                   {{ row.exhausted || '—' }}
@@ -488,7 +503,7 @@ function hideRow(id: string): void {
                 </td>
               </tr>
               <tr v-if="shown.has(row.id)" class="bg-canvas/60">
-                <td colspan="5" class="p-0">
+                <td colspan="6" class="p-0">
                   <UiCollapse :open="expanded.has(row.id)" @closed="hideRow(row.id)">
                     <ul
                       class="max-h-56 overflow-y-auto py-1 pr-4 pl-4 [scrollbar-gutter:stable] sm:pl-11"

@@ -2369,7 +2369,7 @@ export const messages: Record<TranslationKey, string> = {
   'usage.retry': '重試',
   'quota.title': '帳號池額度',
   'quota.help':
-    '這裡顯示服務自己的記錄：今日請求從太平洋時間零點（配額日）起累計；冷卻與用盡來自上游傳回的限額錯誤，到恢復時間後帳號自動重新參與選號；每日限額在太平洋時間零點恢復，方案限額依上游寫明的時間恢復。所有帳號都受限時，請求仍會依序發往受限帳號，較短的請求可能完成。',
+    '今日請求從太平洋時間零點起累計。額度狀態根據上游回覆估算。方案受限期間部分請求仍可能成功。免排隊時，一般帳號沒有空閒名額後，每個請求最多嘗試一個已結束退避的受限帳號。每日限額在太平洋時間零點恢復。',
   'quota.quotaDay': '配額日 {start} 起，每日限額 {reset} 恢復（{relative}）',
   'quota.accounts': '{total} 個帳號，{usable} 個可接收請求',
   'quota.legend': '圖例',
@@ -2383,10 +2383,11 @@ export const messages: Record<TranslationKey, string> = {
   'quota.recovery': '最近恢復',
   'quota.statusAvailable': '可用',
   'quota.statusCooling': '冷卻中',
+  'quota.statusLimited': '額度受限',
   'quota.statusExhausted': '已用盡',
   'quota.statusUnavailable': '不可用',
   'quota.barHelp':
-    '可用 {available} · 冷卻中 {cooling} · 已用盡 {exhausted} · 不可用 {unavailable}',
+    '可用 {available} · 冷卻中 {cooling} · 額度受限 {limited} · 已用盡 {exhausted} · 不可用 {unavailable}',
   'quota.recoversAt': '{time} 恢復',
   'quota.accountToday': '今日 {count} 次請求',
   'quota.othersAvailable': '其餘 {count} 個帳號可用',

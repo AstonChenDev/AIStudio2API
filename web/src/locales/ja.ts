@@ -2487,7 +2487,7 @@ export const messages: Record<TranslationKey, string> = {
   'usage.retry': '再試行',
   'quota.title': 'アカウントプールの割り当て',
   'quota.help':
-    'ここではサービス自身の記録を表示します。今日のリクエストは太平洋時間の午前 0 時（クオータ日）から集計します。クールダウンと使い切りは上流が返した制限エラーに基づき、回復時刻になるとアカウントは自動で選択対象に戻ります。日次の制限は太平洋時間の午前 0 時に、プランの制限は上流が示した時刻に回復します。すべてのアカウントが制限中でも、リクエストは制限中のアカウントへ順に送られ、短いリクエストは完了することがあります。',
+    'リクエストの集計と日次上限のリセットは太平洋時間の午前 0 時が基準です。残量はサービスの応答から推定します。プランの制限中も一部のリクエストは成功する場合があります。キューを無効にして通常の空き枠がない場合、待機期間が過ぎた制限中のアカウントを最大 1 件試します。',
   'quota.quotaDay': 'クオータ日 {start} から、日次制限は {reset} に回復（{relative}）',
   'quota.accounts': '{total} 件のアカウント、{usable} 件がリクエストを受付可能',
   'quota.legend': '凡例',
@@ -2501,10 +2501,11 @@ export const messages: Record<TranslationKey, string> = {
   'quota.recovery': '次の回復',
   'quota.statusAvailable': '利用可能',
   'quota.statusCooling': 'クールダウン中',
+  'quota.statusLimited': '制限中',
   'quota.statusExhausted': '使い切り',
   'quota.statusUnavailable': '利用不可',
   'quota.barHelp':
-    '利用可能 {available} · クールダウン中 {cooling} · 使い切り {exhausted} · 利用不可 {unavailable}',
+    '利用可能 {available} · クールダウン中 {cooling} · 制限中 {limited} · 使い切り {exhausted} · 利用不可 {unavailable}',
   'quota.recoversAt': '{time} に回復',
   'quota.accountToday': '今日 {count} 回のリクエスト',
   'quota.othersAvailable': 'ほかの {count} 件のアカウントは利用可能',

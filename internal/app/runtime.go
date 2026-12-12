@@ -2202,6 +2202,9 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 				return nil, errors.Join(promoteErr, releaseErr)
 			}
 			if noQueue && (errors.Is(promoteErr, errAccountWorkerOpening) || errors.Is(promoteErr, errAccountWorkerCapacity) || errors.Is(promoteErr, aistudio.ErrAccountSlotsUnavailable)) {
+				if selection.PlanRecheck {
+					return nil, aistudio.ErrAccountSlotsUnavailable
+				}
 				failedWorkers[accountID] = struct{}{}
 				continue
 			}
@@ -2218,7 +2221,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			if errors.As(promoteErr, &startup) && proxyNetworkError(ctx, promoteErr) {
 				service.reportProxyFailure(startup.proxy, lease.Account().Config.Label, promoteErr)
 			}
-			if fixedAccount {
+			if fixedAccount || selection.PlanRecheck {
 				return nil, promoteErr
 			}
 			failedWorkers[accountID] = struct{}{}
@@ -2231,7 +2234,18 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			}
 			continue
 		}
-		// 还有未冷却的候选账户时等它空闲或让出 Worker，不改用冷却中的账户
+		// 正常选号已找不到可立即使用的槽位。只在免排队模式下复查一个空闲的套餐受限账户。
+		// 沿用已按账户、模型和 API key 取交集的候选集，复查期间不入队、不扩大通道范围。
+		if noQueue && quotaFallback && !selection.PlanRecheck && len(groups.PlanRecheckIDs) > 0 {
+			selection.PlanRecheck = true
+			selection.AllowedAccountIDs = groups.PlanRecheckIDs
+			selection.Channel = aistudio.ChannelPlayground
+			continue
+		}
+		if selection.PlanRecheck {
+			return nil, aistudio.ErrAccountSlotsUnavailable
+		}
+		// 排队模式还有未冷却的候选账户时等它空闲或让出 Worker，不改用冷却中的账户
 		if len(groups.WarmBusy) > 0 || len(groups.StandbyBusy) > 0 || opening || candidates > 0 {
 			if err := wait(schedulingRecheck); err != nil {
 				return nil, err
@@ -2759,7 +2773,8 @@ func (service *trackedService) generateWithRetry(
 		queueWait := startWaitReporter(func(waited time.Duration) {
 			service.requests.logRequestProgress(request.ID, "request", "WARN", "排队等待", "waited", waited, "model", modelID)
 		})
-		quotaFallback := selection.ResourceID == ""
+		quotaFallback := selection.ResourceID == "" && (!aistudio.RequestQueueDisabled(requestCtx) ||
+			resourceID == "" && !assistant && !retry.buildOnly && !recoveringAccount && request.PreviousInteractionID == "")
 		leaseCtx := requestCtx
 		if mediaCount, _ := inlineMediaInput(request.Contents); resourceID != "" || mediaCount > 0 {
 			leaseCtx = context.WithValue(requestCtx, pageReadyLeaseKey{}, true)
@@ -2814,6 +2829,9 @@ func (service *trackedService) generateWithRetry(
 		}
 		err = nil
 		accountLabel := lease.Account().Config.Label
+		if lease.PlanRecheck() {
+			service.requests.logRequestProgress(request.ID, accountLabel, "INFO", "套餐限额复查", "model", modelID)
+		}
 		retry.attempted[lease.Account().ID] = struct{}{}
 		service.markAttemptAccount(requestCtx, request.ID, modelID, lease)
 		api.MarkAccessLogScheduled(requestCtx)
@@ -2830,7 +2848,7 @@ func (service *trackedService) generateWithRetry(
 		attemptCtx := aistudio.ContextWithInlineFallbackOtherAccounts(requestCtx, hasOtherAccounts)
 		primary := service.startAttempt(attemptCtx, request, resourceID, modelID, fallbackReason, lease, selection, false, retry.failures, retry.quotaFailures, fePolicy.firstEventTimeout)
 		var plan *hedgePlan
-		if hedgeable && !primary.interaction.IsAgent() && !primary.replyTool && !hedged {
+		if !lease.PlanRecheck() && hedgeable && !primary.interaction.IsAgent() && !primary.replyTool && !hedged {
 			if delay, ok := service.hedgeDelay(modelID, string(lease.Channel())); ok {
 				fixed := resourceID != "" || requestedAccountID != ""
 				plan = &hedgePlan{delay: delay, selections: service.hedgeSelections(selection, lease.Account().ID, fixed, retry.attempted)}
@@ -2905,7 +2923,7 @@ func (service *trackedService) generateWithRetry(
 			break
 		}
 		err = last.err
-		if !last.retryable {
+		if lease.PlanRecheck() || !last.retryable {
 			break
 		}
 		if len(broken) == 2 {
@@ -3066,7 +3084,7 @@ func (service *trackedService) runAttempt(
 		}
 	}
 	mediaCount, mediaBytes := inlineMediaInput(request.Contents)
-	if attempt.unbound && mediaCount == 0 {
+	if attempt.unbound && !lease.PlanRecheck() && mediaCount == 0 {
 		failed := make(map[string]struct{})
 		ctx = aistudio.ContextWithContinuationAccounts(ctx, func(roundCtx context.Context, err error) (context.Context, error) {
 			return service.continuationAccount(roundCtx, request.ID, modelID, attempt, failed, err)

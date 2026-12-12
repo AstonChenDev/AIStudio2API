@@ -343,6 +343,8 @@ type Account struct {
 	authGeneration        uint64
 	authCheckedAt         time.Time
 	modelAccessGeneration uint64
+	// planRecheckAfter 限制未收到额度回复（取消、网络错误等）时的重复检查，受 pool.mu 保护。
+	planRecheckAfter map[string]time.Time
 	// verifiedAt 是只推进了检查时间、尚未写回 runtime-state 的模型成功记录，按资格键索引，写回后删除已写入的项
 	verifiedAt map[string]time.Time
 	// verifiedGeneration 是 verifiedAt 记录时的模型资格目录版本
@@ -483,6 +485,8 @@ type AccountSelection struct {
 	// IgnoreQuotaCooldown 为 true 时套餐限额、每日限额与权限拒绝冷却中的账户照常参与选号，余量多的优先
 	// 拒绝记录有效期内曾拒绝过不大于 RequestSize 的请求的账户除外
 	IgnoreQuotaCooldown bool
+	// PlanRecheck 仅用于免排队的单模型套餐复查，不放宽每日、全局或权限冷却。
+	PlanRecheck bool
 	// RequestSize 是请求输入正文的字节数，0 表示未知
 	RequestSize  int64
 	anyTier      bool
@@ -509,6 +513,8 @@ type AccountCandidateGroups struct {
 	StandbyBusy      []string
 	EarliestCooldown CooldownState
 	Eligible         bool
+	// PlanRecheckIDs 是空闲且已结束套餐拒绝退避的 Playground 账户，普通选号失败后才使用。
+	PlanRecheckIDs []string
 }
 
 // AccountCandidateState 表示账户候选的模型资格状态
@@ -694,6 +700,7 @@ type AccountLease struct {
 	channel               Channel
 	// ignoreQuotaCooldown 表示租约在全部账户冷却时取自套餐限额或每日限额冷却中的账户，这两种冷却不阻止它发送
 	ignoreQuotaCooldown bool
+	planRecheckModel    string
 	// requestSize 是租约所服务请求的输入字节数
 	requestSize int64
 	// proofPending 表示生成租约还没有取完 proof，计入账户的 pendingProofs
@@ -1872,6 +1879,9 @@ func (l *AccountLease) confirmAuthenticationFailureAt(ctx context.Context, cause
 	return l.markAuthenticationStateAt(true, cause.Error(), checkedAt)
 }
 
+// PlanRecheck 返回租约是否用于免排队模式下的单次套餐复查。
+func (l *AccountLease) PlanRecheck() bool { return l.planRecheckModel != "" }
+
 // CoolingDown 返回租约账户当前是否处于全局或指定模型的冷却
 func (l *AccountLease) CoolingDown(modelID string) bool {
 	scope := l.CooldownScope(strings.TrimPrefix(strings.TrimSpace(modelID), "models/"))
@@ -1881,7 +1891,10 @@ func (l *AccountLease) CoolingDown(modelID string) bool {
 	if account == nil {
 		return false
 	}
-	_, active := selectionCooldown(account, scope, AccountSelection{IgnoreQuotaCooldown: l.ignoreQuotaCooldown, RequestSize: l.requestSize}, time.Now())
+	_, active := selectionCooldown(account, scope, AccountSelection{
+		IgnoreQuotaCooldown: l.ignoreQuotaCooldown, RequestSize: l.requestSize,
+		PlanRecheck: l.PlanRecheck() && scope == l.planRecheckModel,
+	}, time.Now())
 	return active
 }
 
@@ -3823,9 +3836,19 @@ func (p *AccountPool) classifyCandidatesLocked(
 		}
 		groups.Eligible = true
 		if cooldown, active := p.accountChannelCooldownLocked(account, selection, now); active {
+			if !selection.PlanRecheck && selection.Method == "generateContent" && selection.RequestSize > 0 &&
+				selection.ResourceID == "" && selection.ModelAccessScope == "" &&
+				account.canRecheckPlanLocked(modelID, now) &&
+				slices.Contains(p.selectionChannelsLocked(selection), ChannelPlayground) &&
+				p.channelSupportsLocked(account, ChannelPlayground, selection) {
+				groups.PlanRecheckIDs = append(groups.PlanRecheckIDs, account.ID)
+			}
 			if groups.EarliestCooldown.Until.IsZero() || cooldown.Until.Before(groups.EarliestCooldown.Until) {
 				groups.EarliestCooldown = cooldown
 			}
+			continue
+		}
+		if selection.PlanRecheck && !account.canRecheckPlanLocked(modelID, now) {
 			continue
 		}
 		_, isWarm := warm[account.ID]
@@ -3896,6 +3919,11 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 		if selection.ModelID != "" && !p.channelSupportsLocked(account, candidate.channel, selection) {
 			continue
 		}
+		if selection.PlanRecheck && (!noQueue || candidate.channel != ChannelPlayground || selection.Method != "generateContent" ||
+			selection.ResourceID != "" || selection.ModelAccessScope != "" || selection.RequestSize <= 0 ||
+			!account.canRecheckPlanLocked(selection.ModelID, now)) {
+			continue
+		}
 		waitable = true
 		proofPending := selection.Method == "generateContent"
 		if noQueue && proofPending && account.pendingProofs > 0 {
@@ -3933,6 +3961,14 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			refreshRuntime = leaseLock != nil
 		}
 		account.active++
+		var planRecheckModel string
+		if selection.PlanRecheck {
+			planRecheckModel = selection.ModelID
+			if account.planRecheckAfter == nil {
+				account.planRecheckAfter = make(map[string]time.Time)
+			}
+			account.planRecheckAfter[selection.ModelID] = now.Add(rejectedSizeBackoff[0])
+		}
 		if proofPending {
 			account.pendingProofs++
 		}
@@ -3950,7 +3986,7 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			pool: p, account: account, authGeneration: account.authGeneration,
 			modelAccessGeneration: account.modelAccessGeneration, refreshRuntime: refreshRuntime, checkedAt: now.UTC(),
 			channel: candidate.channel, ignoreQuotaCooldown: selection.IgnoreQuotaCooldown, requestSize: selection.RequestSize,
-			proofPending: proofPending,
+			proofPending: proofPending, planRecheckModel: planRecheckModel,
 		}, time.Time{}, true, nil
 	}
 	return nil, earliest, waitable, nil
@@ -5235,6 +5271,13 @@ func (p *AccountPool) quotaHeadroomLocked(candidate channelCandidate, selection 
 	return cooldown.RejectedSize
 }
 
+// canRecheckPlanLocked 由选号和实际拿取租约共用，确保同一账号只有一个空闲时发起的复查。
+func (account *Account) canRecheckPlanLocked(modelID string, now time.Time) bool {
+	return account.active == 0 && !account.exclusive && account.exclusiveWaiters == 0 && account.authRefreshers == 0 &&
+		!now.Before(account.planRecheckAfter[modelID]) && !account.runtime.Cooldowns[globalCooldownKey].Active(now) &&
+		account.runtime.Cooldowns[modelID].planRecheckDue(now)
+}
+
 // selectionCooldown 返回账户在全局或 scope 上对 selection 生效的冷却
 // IgnoreQuotaCooldown 为真时忽略权限拒绝、套餐限额与每日限额冷却，仅保留非权限拒绝 Fallback 与大小匹配的有效拒绝记录
 // 拒绝记录取 RejectedUntil 与冷却恢复的较早者；与 Fallback 并存时取较晚结束者
@@ -5245,6 +5288,9 @@ func selectionCooldown(account *Account, scope string, selection AccountSelectio
 			continue
 		}
 		cooldown, exists := account.runtime.Cooldowns[key]
+		if selection.PlanRecheck && key != globalCooldownKey && cooldown.planRecheckDue(now) {
+			continue
+		}
 		if !exists || !cooldown.Active(now) || selection.IgnoreQuotaCooldown && strings.HasPrefix(cooldown.Reason, AccountRejectionKind) {
 			continue
 		}

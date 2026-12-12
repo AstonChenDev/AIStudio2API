@@ -2499,7 +2499,7 @@ export const messages: Record<TranslationKey, string> = {
   'usage.retry': 'Retry',
   'quota.title': 'Account pool quota',
   'quota.help':
-    "This view shows the service's own records: today's requests count from midnight Pacific Time (the quota day); cooldowns and exhaustion come from limit errors returned upstream, and accounts rejoin selection automatically at the reset time; daily limits reset at midnight Pacific Time, and plan limits reset at the time stated upstream. When every account is limited, requests still go to the limited accounts in turn, and shorter requests may complete.",
+    'Requests are counted from midnight Pacific time. Quota estimates use upstream responses. A plan limit may still allow some requests. With queuing disabled and no regular slot free, each request may try one eligible limited account after its backoff. Daily limits reset at midnight Pacific time.',
   'quota.quotaDay': 'Quota day from {start}; daily limits reset {reset} ({relative})',
   'quota.accounts': '{total} accounts, {usable} can take requests',
   'quota.legend': 'Legend',
@@ -2513,10 +2513,11 @@ export const messages: Record<TranslationKey, string> = {
   'quota.recovery': 'Next reset',
   'quota.statusAvailable': 'Available',
   'quota.statusCooling': 'Cooling down',
+  'quota.statusLimited': 'Limited',
   'quota.statusExhausted': 'Exhausted',
   'quota.statusUnavailable': 'Unavailable',
   'quota.barHelp':
-    'Available {available} · Cooling down {cooling} · Exhausted {exhausted} · Unavailable {unavailable}',
+    'Available {available} · Cooling down {cooling} · Limited {limited} · Exhausted {exhausted} · Unavailable {unavailable}',
   'quota.recoversAt': 'Resets {time}',
   'quota.accountToday': '{count} requests today',
   'quota.othersAvailable': '{count} other accounts available',

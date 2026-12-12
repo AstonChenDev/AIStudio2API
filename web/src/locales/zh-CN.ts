@@ -2362,7 +2362,7 @@ export const messages = {
   'usage.retry': '重试',
   'quota.title': '号池额度',
   'quota.help':
-    '这里显示服务自己的记录：今日请求从太平洋时间零点（配额日）起累计；冷却与用尽来自上游返回的限额错误，到恢复时间后账户自动重新参与选号；每日限额在太平洋时间零点恢复，套餐限额按上游写明的时间恢复。所有账户都受限时，请求仍会依次发往受限账户，较短的请求可能完成。',
+    '今日请求从太平洋时间零点起累计。额度状态根据上游回复估算。套餐受限期间部分请求仍可能成功。免排队时，常规账号没有空闲槽位后，每个请求最多尝试一个已结束退避的受限账号。每日限额在太平洋时间零点恢复。',
   'quota.quotaDay': '配额日 {start} 起，每日限额 {reset} 恢复（{relative}）',
   'quota.accounts': '{total} 个账户，{usable} 个可接收请求',
   'quota.legend': '图例',
@@ -2376,10 +2376,11 @@ export const messages = {
   'quota.recovery': '最近恢复',
   'quota.statusAvailable': '可用',
   'quota.statusCooling': '冷却中',
+  'quota.statusLimited': '额度受限',
   'quota.statusExhausted': '已用尽',
   'quota.statusUnavailable': '不可用',
   'quota.barHelp':
-    '可用 {available} · 冷却中 {cooling} · 已用尽 {exhausted} · 不可用 {unavailable}',
+    '可用 {available} · 冷却中 {cooling} · 额度受限 {limited} · 已用尽 {exhausted} · 不可用 {unavailable}',
   'quota.recoversAt': '{time} 恢复',
   'quota.accountToday': '今日 {count} 次请求',
   'quota.othersAvailable': '其余 {count} 个账户可用',

@@ -76,6 +76,20 @@ func (c CooldownState) rejects(size int64, now time.Time) bool {
 	return now.Before(c.RejectedUntil) && size >= c.RejectedSize
 }
 
+// planRecheckDue 只允许重新检查曾被单模型套餐额度拒绝、且拒绝退避已结束的请求。
+// resets in 描述额度窗口。Retry-After、RetryInfo 与 retry in 由 QuotaCooldownForError 优先处理。
+func (c CooldownState) planRecheckDue(now time.Time) bool {
+	if !c.Active(now) || c.Level != 0 || c.RejectedSize <= 0 || c.RejectedUntil.IsZero() ||
+		now.Before(c.RejectedUntil) || c.Fallback != nil && c.Fallback.Active(now) ||
+		!strings.HasPrefix(c.Reason, PlanLimitKind+": ") {
+		return false
+	}
+	message := strings.ToLower(c.Reason)
+	return strings.Contains(message, "usage limit for this model (resets in ") &&
+		!strings.Contains(message, "retry after") && !strings.Contains(message, "retry in ") &&
+		!dailyQuotaEvidence(message) && !zeroQuotaLimit(message)
+}
+
 // QuotaCooldown 表示上游额度或拒绝错误对应的调度冷却
 type QuotaCooldown struct {
 	Until time.Time
@@ -128,7 +142,7 @@ func QuotaCooldownForError(err error, now time.Time) (QuotaCooldown, bool) {
 	escalate := false
 	if rpcError.RetryDelay > 0 {
 		until = now.Add(rpcError.RetryDelay)
-	} else if reset, ok := usageLimitReset(message); ok {
+	} else if reset, ok := usageLimitReset(message); ok && kind == ShortLimitKind {
 		until, kind = now.Add(reset), PlanLimitKind
 	} else if kind == ShortLimitKind {
 		escalate = true
@@ -240,7 +254,7 @@ func minuteQuotaEvidence(value string) bool {
 }
 
 func dailyQuotaEvidence(value string) bool {
-	return strings.Contains(value, "/day/") || strings.Contains(value, "perday") ||
+	return strings.Contains(value, "/day/") || strings.Contains(value, "/d/") || strings.Contains(value, "perday") ||
 		strings.Contains(value, "per_day") || strings.Contains(value, "per day") ||
 		strings.Contains(value, "daily limit") || strings.Contains(value, "try again tomorrow")
 }

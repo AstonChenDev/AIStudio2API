@@ -2,11 +2,11 @@ import { apiVisible } from '@/apiModels'
 import { splitReason } from '@/cooldowns'
 import type { Account, Cooldown, ServiceConfig, UsagePair } from '@/types'
 
-// QuotaStatus 是账户在一个模型上的额度状态：available 可以接收请求，cooling 短时冷却，exhausted 额度用尽，unavailable 账户本身不可用
-export type QuotaStatus = 'available' | 'cooling' | 'exhausted' | 'unavailable'
+// QuotaStatus 是账户在一个模型上的额度状态：available 可以接收请求，cooling 短时冷却，limited 套餐受限，exhausted 额度用尽，unavailable 账户本身不可用
+export type QuotaStatus = 'available' | 'cooling' | 'limited' | 'exhausted' | 'unavailable'
 
-// exhaustedKinds 是额度用尽的冷却类型：每日限额到太平洋时间零点恢复，套餐限额到上游写明的时刻恢复，无配额是上游给该账户这个模型的上限为 0
-const exhaustedKinds = new Set(['每日限额', '套餐限额', '无配额'])
+// exhaustedKinds 是额度用尽的冷却类型：每日限额到太平洋时间零点恢复，无配额是上游给该账户这个模型的上限为 0
+const exhaustedKinds = new Set(['每日限额', '无配额'])
 
 // usableStates 是可以接收请求的账户状态，cooldown 的账户按各模型的冷却判断
 const usableStates = new Set<Account['state']>(['ready', 'busy', 'cooldown'])
@@ -32,9 +32,10 @@ export interface PoolModel {
   total: number
   available: number
   cooling: number
+  limited: number
   exhausted: number
   unavailable: number
-  // recovery 是冷却与用尽的账户中最早恢复的时刻（毫秒），没有时为 0
+  // recovery 是冷却、受限与用尽的账户中最早恢复的时刻（毫秒），没有时为 0
   recovery: number
   entries: QuotaEntry[]
 }
@@ -57,8 +58,10 @@ export function activeCooldowns(
   return result
 }
 
-function cooldownStatus(cooldown: Cooldown): 'cooling' | 'exhausted' {
-  return exhaustedKinds.has(splitReason(cooldown.reason).category) ? 'exhausted' : 'cooling'
+function cooldownStatus(cooldown: Cooldown): 'cooling' | 'limited' | 'exhausted' {
+  const { category } = splitReason(cooldown.reason)
+  if (category === '套餐限额') return 'limited'
+  return exhaustedKinds.has(category) ? 'exhausted' : 'cooling'
 }
 
 function quotaEntry(account: Account, cooldown: Cooldown | undefined): QuotaEntry {
@@ -86,6 +89,7 @@ export function poolModels(
           total: 0,
           available: 0,
           cooling: 0,
+          limited: 0,
           exhausted: 0,
           unavailable: 0,
           recovery: 0,
@@ -124,11 +128,12 @@ export interface PoolAccount {
   total: number
   available: number
   cooling: number
+  limited: number
   exhausted: number
   unavailable: number
-  // recovery 是冷却与用尽的模型中最早恢复的时刻（毫秒），没有时为 0
+  // recovery 是冷却、受限与用尽的模型中最早恢复的时刻（毫秒），没有时为 0
   recovery: number
-  // entries 是冷却或用尽的模型，按恢复时间先后排列
+  // entries 是冷却、受限或用尽的模型，按恢复时间先后排列
   entries: QuotaEntry[]
 }
 
@@ -148,6 +153,7 @@ export function poolAccounts(
       total: models.length,
       available: 0,
       cooling: 0,
+      limited: 0,
       exhausted: 0,
       unavailable: 0,
       recovery: 0,
@@ -156,7 +162,7 @@ export function poolAccounts(
     for (const id of models) {
       const entry = quotaEntry(account, own?.get(id))
       row[entry.status]++
-      if (entry.status !== 'cooling' && entry.status !== 'exhausted') continue
+      if (entry.status === 'available' || entry.status === 'unavailable') continue
       row.entries.push(entry)
       const until = Date.parse(entry.cooldown!.until)
       if (row.recovery === 0 || until < row.recovery) row.recovery = until
