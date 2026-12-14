@@ -425,6 +425,34 @@ func normalizedReasoningEffort(value string) string {
 	return effort
 }
 
+// DefaultReasoningEffort 返回网关为模型指定的默认档位，空值表示沿用上游默认值。
+func DefaultReasoningEffort(model string) string {
+	switch assistantBaseModelID(model) {
+	case "gemini-4-neon", "gemini-4-hydrogen":
+		return "medium"
+	}
+	return ""
+}
+
+// ApplyThinkingDefault 只在客户端没有指定档位、预算或自动思考时填入网关默认档位。
+func (config *GenerationConfig) ApplyThinkingDefault(model string) {
+	if config.AutoThinking || config.ThinkingBudget != nil || normalizedReasoningEffort(config.ReasoningEffort) != "" {
+		return
+	}
+	if effort := DefaultReasoningEffort(model); effort != "" {
+		config.ReasoningEffort = effort
+	}
+}
+
+// SetThinkingBudget 保留 Gemini 动态预算 -1 的含义，避免将其当作未传参数。
+func (config *GenerationConfig) SetThinkingBudget(budget *int64) {
+	config.AutoThinking = budget != nil && *budget == -1
+	if config.AutoThinking {
+		budget = nil
+	}
+	config.ThinkingBudget = budget
+}
+
 // ApplyModelSuffix 把模型名末尾的 (思考设置) 写入生成参数并返回去掉后缀的模型 ID，后缀优先于请求体中的思考参数
 func ApplyModelSuffix(model string, config GenerationConfig) (string, GenerationConfig, error) {
 	open := strings.LastIndex(model, "(")
@@ -433,8 +461,10 @@ func ApplyModelSuffix(model string, config GenerationConfig) (string, Generation
 	}
 	value := strings.ToLower(strings.TrimSpace(model[open+1 : len(model)-1]))
 	model = strings.TrimSpace(model[:open])
+	config.AutoThinking = false
 	switch value {
 	case "auto", "-1":
+		config.AutoThinking = true
 		config.ReasoningEffort, config.ThinkingBudget = "", nil
 	case "none", "minimal", "low", "medium", "high", "xhigh", "extra_high", "max":
 		config.ReasoningEffort, config.ThinkingBudget = value, nil

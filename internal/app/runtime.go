@@ -1095,6 +1095,11 @@ func (service *trackedService) modelSnapshot() []aistudio.Model {
 	service.modelsMu.RLock()
 	models := append([]aistudio.Model{}, service.models...)
 	service.modelsMu.RUnlock()
+	for i := range models {
+		if effort := aistudio.DefaultReasoningEffort(models[i].ID); effort != "" {
+			models[i].DefaultThinkingLevel = strings.ToUpper(effort)
+		}
+	}
 	return models
 }
 
@@ -2511,6 +2516,7 @@ func (service *trackedService) Generate(ctx context.Context, request aistudio.Ge
 	api.StartAccessLog(ctx)
 	request.Contents = aistudio.DropUnsupportedAssistantMedia(request.Contents)
 	request.Model = service.catalogModelID(ctx, request.Model)
+	request.Config.ApplyThinkingDefault(request.Model)
 	requestCtx, cancel, err := service.dataRequestContext(ctx)
 	if err == nil && suffixErr != nil {
 		err = suffixErr

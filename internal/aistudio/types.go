@@ -380,6 +380,8 @@ type GenerationConfig struct {
 	ReasoningEffort     string               `json:"reasoning_effort,omitempty"`
 	ThinkingBudget      *int64               `json:"thinking_budget,omitempty"`
 	Seed                *int64               `json:"seed,omitempty"`
+	// AutoThinking 区分客户端显式请求上游自动思考和未传思考参数。
+	AutoThinking bool `json:"-"`
 	// MediaResolution 为输入媒体分辨率，取 Gemini API 枚举名
 	MediaResolution string `json:"media_resolution,omitempty"`
 	// EnhancedCivicAnswers 开启公民议题增强回答

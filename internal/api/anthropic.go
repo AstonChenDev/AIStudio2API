@@ -419,6 +419,9 @@ func (request anthropicRequest) toGenerateRequest(id string) (aistudio.GenerateR
 	if request.Thinking != nil && request.Thinking.Type == "enabled" {
 		config.ThinkingBudget = request.Thinking.BudgetTokens
 	}
+	if request.Thinking != nil && request.Thinking.Type == "adaptive" {
+		config.AutoThinking = true
+	}
 	if request.Thinking == nil || request.Thinking.Type == "disabled" {
 		config.HideThinking = true
 	}

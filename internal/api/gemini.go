@@ -977,10 +977,7 @@ func (request geminiRequest) toGenerateRequestWithImage(id string, model string,
 	}
 	config.HideThinking = true
 	if request.GenerationConfig.ThinkingConfig != nil {
-		// thinkingBudget -1 为动态思考，使用模型默认思考设置
-		if budget := request.GenerationConfig.ThinkingConfig.ThinkingBudget; budget == nil || *budget != -1 {
-			config.ThinkingBudget = budget
-		}
+		config.SetThinkingBudget(request.GenerationConfig.ThinkingConfig.ThinkingBudget)
 		config.ReasoningEffort = request.GenerationConfig.ThinkingConfig.ThinkingLevel
 		config.HideThinking = !request.GenerationConfig.ThinkingConfig.IncludeThoughts
 	}

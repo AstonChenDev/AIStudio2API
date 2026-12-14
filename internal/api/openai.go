@@ -1104,10 +1104,7 @@ func (request chatRequest) generationConfig() (aistudio.GenerationConfig, error)
 		if thinking.ThinkingLevel != "" {
 			config.ReasoningEffort = thinking.ThinkingLevel
 		}
-		// thinking_budget -1 为动态思考，使用模型默认思考设置
-		if thinking.ThinkingBudget != nil && *thinking.ThinkingBudget != -1 {
-			config.ThinkingBudget = thinking.ThinkingBudget
-		}
+		config.SetThinkingBudget(thinking.ThinkingBudget)
 		if thinking.IncludeThoughts != nil {
 			config.HideThinking = !*thinking.IncludeThoughts
 		}
