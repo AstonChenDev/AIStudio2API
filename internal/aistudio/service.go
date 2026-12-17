@@ -379,6 +379,9 @@ func (t *WorkerProtectedTransport) prepareProtectedRequest(
 	}
 	worker, err := t.workers.Worker(ctx, lease.Account().ID, selection.ModelID)
 	if err != nil {
+		if selection.Method == decisionMethod && RequestQueueDisabled(ctx) && ctx.Err() == nil {
+			err = &decisionWorkerError{cause: err}
+		}
 		return nil, nil, RPCRequest{}, PreparedProtectedRequest{}, fmt.Errorf("获取账户 WAA preparer: %w", err)
 	}
 	reportRequestPhase(ctx, RequestPhasePreparingWAA)
@@ -946,6 +949,12 @@ func withAccountAttempts[T any](ctx context.Context, s *PooledService, selection
 	var requestErr error
 	subscriptionFailures := 0
 	for attempt := 0; attempt < limit; attempt++ {
+		if selection.decision != nil {
+			if err := ctx.Err(); err != nil {
+				return result, err
+			}
+			selection.decision.refresh()
+		}
 		lease, owned, err := acquireQueuedLease(ctx, s.pool, selection)
 		if err != nil {
 			if requestErr != nil && errors.Is(err, ErrNoEligibleAccount) {
@@ -966,6 +975,8 @@ func withAccountAttempts[T any](ctx context.Context, s *PooledService, selection
 			if lease.SubscriptionProbe() && selection.ModelAccessScope == "" && stateErr == nil {
 				_, stateErr = s.pool.MarkModelAccessVerifiedIfGeneration(accountID, cooldownScope, lease.ModelAccessGeneration(), lease.CheckedAt())
 			}
+		} else if d := selection.decision; d != nil && owned && d.excludeFailedWorker(accountID, requestErr) {
+			requestErr, retryable = ErrAccountSlotsUnavailable, true
 		} else if selection.ModelAccessScope == "" && SubscriptionDenied(requestErr) {
 			_, stateErr = lease.MarkSubscriptionDenied(selection.ModelID, time.Now())
 			subscriptionFailures++

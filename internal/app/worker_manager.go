@@ -981,14 +981,20 @@ func (manager *accountWorkerManager) workerConfigFor(
 	}
 }
 
-// WarmAccountIDs 返回当前驻留热池的账户 ID（仅检查 warm 标记，不校验 Worker 健康状态）
-func (manager *accountWorkerManager) WarmAccountIDs() []string {
+// workerSnapshot 只在 manager.mu 保护下复制指针，释放读锁后再分别读取各账号的状态。
+func (manager *accountWorkerManager) workerSnapshot() []*accountWorker {
 	manager.mu.RLock()
 	accounts := make([]*accountWorker, 0, len(manager.accounts))
 	for _, account := range manager.accounts {
 		accounts = append(accounts, account)
 	}
 	manager.mu.RUnlock()
+	return accounts
+}
+
+// WarmAccountIDs 返回当前驻留热池的账户 ID（仅检查 warm 标记，不校验 Worker 健康状态）
+func (manager *accountWorkerManager) WarmAccountIDs() []string {
+	accounts := manager.workerSnapshot()
 	warm := make([]string, 0, len(accounts))
 	for _, account := range accounts {
 		if account.warm.Load() {
@@ -1005,12 +1011,7 @@ type workerOccupancy struct {
 
 // occupiedWorkers 返回仍持有进程或运行锁的账户与容量槽位
 func (manager *accountWorkerManager) occupiedWorkers() workerOccupancy {
-	manager.mu.RLock()
-	accounts := make([]*accountWorker, 0, len(manager.accounts))
-	for _, account := range manager.accounts {
-		accounts = append(accounts, account)
-	}
-	manager.mu.RUnlock()
+	accounts := manager.workerSnapshot()
 	occupied := workerOccupancy{accountIDs: make([]string, 0, len(accounts))}
 	for _, account := range accounts {
 		account.mu.Lock()
@@ -1034,14 +1035,41 @@ func (manager *accountWorkerManager) occupiedWorkers() workerOccupancy {
 	return occupied
 }
 
+// decisionWorkerStates 在账户池选号前标出已就绪及暂不可用的 Worker。其余账号可以按需冷启动。
+// 不在持有账户池锁时访问 Worker，真正取得租约后仍由 ensureWorker 复核。
+func (service *trackedService) decisionWorkerStates() map[string]aistudio.DecisionWorkerState {
+	ready := service.readyWarmAccountIDs()
+	states := make(map[string]aistudio.DecisionWorkerState, len(ready))
+	for _, id := range ready {
+		states[id] = aistudio.DecisionWorkerReady
+	}
+	manager := service.workers
+	accounts := manager.workerSnapshot()
+	now := time.Now()
+	for _, account := range accounts {
+		account.mu.Lock()
+		unavailable := account.closing || now.Before(account.busyUntil) || accountWorkerCleanupPending(account)
+		account.mu.Unlock()
+		if unavailable {
+			states[account.id] = aistudio.DecisionWorkerUnavailable
+		}
+	}
+	manager.rebalanceMu.Lock()
+	for id := range manager.openings {
+		states[id] = aistudio.DecisionWorkerUnavailable
+	}
+	manager.rebalanceMu.Unlock()
+	manager.victimMu.Lock()
+	for id := range manager.victims {
+		states[id] = aistudio.DecisionWorkerUnavailable
+	}
+	manager.victimMu.Unlock()
+	return states
+}
+
 // ReadyWarmAccountIDs 返回热池中处于 WorkerReady 或 WorkerBusy、可立即生成 proof 的账户 ID
 func (manager *accountWorkerManager) ReadyWarmAccountIDs() []string {
-	manager.mu.RLock()
-	accounts := make([]*accountWorker, 0, len(manager.accounts))
-	for _, account := range manager.accounts {
-		accounts = append(accounts, account)
-	}
-	manager.mu.RUnlock()
+	accounts := manager.workerSnapshot()
 	warm := make([]string, 0, len(accounts))
 	for _, account := range accounts {
 		if !account.warm.Load() {

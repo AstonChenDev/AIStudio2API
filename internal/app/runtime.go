@@ -1856,6 +1856,9 @@ func (service *trackedService) CreateDecision(ctx context.Context, request aistu
 		return aistudio.DecisionResult{}, err
 	}
 	defer cancel()
+	if aistudio.RequestQueueDisabled(requestCtx) {
+		request.WorkerStates = service.decisionWorkerStates
+	}
 	result, requestErr := service.service.(aistudio.DecisionService).CreateDecision(requestCtx, request)
 	requestErr = endedRequestError(requestCtx, requestErr)
 	api.SetAccessLogError(requestCtx, requestErr)

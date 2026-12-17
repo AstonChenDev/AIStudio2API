@@ -774,6 +774,7 @@ The service loads every account from `AISTUDIO_AUTH_STATES`. Four settings contr
 - `MAX_ACTIVE_WORKERS`: the peak worker count; lowering it closes the extra idle workers
 - `WARM_STARTUP_CONCURRENCY`: how many Camoufox workers cold-start at once
 - `PER_ACCOUNT_CONCURRENCY` limits regular requests per account. Each account supporting `createDecision` has 2 extra slots shared by `gemini-decision-1`, `gemini-decision-2` and other Decision models. Each request uses one slot regardless of question count. Neither group can borrow slots from the other.
+- With `DISABLE_REQUEST_QUEUE` enabled, Decision requests prefer ready workers with free Decision slots, then try cold starts. If worker acquisition fails before dispatch, the scheduler immediately tries another eligible account. It returns HTTP 503 when no eligible account can serve the request. Pinned requests stay on the specified account.
 
 ### Port Configuration
 

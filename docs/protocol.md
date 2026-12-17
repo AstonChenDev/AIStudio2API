@@ -2176,6 +2176,7 @@ POST /api/control/stop
 | `disabled` | 配置已停用 |
 
 - `busy` 账户按请求方法判断剩余槽位。每个账号的所有 `createDecision` 请求共用 2 个独立槽位，其他请求共用 `PER_ACCOUNT_CONCURRENCY` 个槽位。两类请求都计入 `active_requests`。禁用排队时，目标类别没有可用槽位就返回 HTTP 503。
+- 免排队的 `createDecision` 在每次选号前更新 Worker 状态，优先使用已就绪且仍有 Decision 空位的账户，组内沿用原有路由顺序。跳过启动中、关闭中、等待清理、预留回收和跨进程占用退避中的 Worker。热账户均不可用时可按需冷启动。发送前取得 Worker 失败会释放租约，本次请求不再选择该账户，不写入模型冷却，也不占用订阅拒绝换号次数。固定账户、API key 范围和模型绑定仍按原规则生效。实际发送后的错误沿用原有上游错误处理。
 - 模型 scope 冷却不改变账户状态，只影响对应请求的候选分类
 
 认证状态写回携带 `authGeneration` 与 `checkedAt`，仅应用账户对象、`authGeneration` 值与时间均匹配当前状态的结果；相同时间以 `ready` 为最终状态。模型访问和冷却写回携带 `modelAccessGeneration` 与 `checked_at`，仅应用 `modelAccessGeneration` 值匹配且时间不早于当前状态的结果；相同时间以 `verified` 为最终状态。失败写入的冷却以收到失败的时刻为检查时间，同范围已有更晚恢复的冷却时保留它。`verified` 表示该账户已经成功调用对应模型或能力。

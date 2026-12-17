@@ -494,6 +494,7 @@ type AccountSelection struct {
 	PlanRecheck bool
 	// RequestSize 是请求输入正文的字节数，0 表示未知
 	RequestSize  int64
+	decision     *decisionRouting
 	anyTier      bool
 	anyState     bool
 	accountModel *Model
@@ -3968,6 +3969,13 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 				!p.accounts[candidates[j].index].recentModelSuccess(selection.ModelID, now)
 		})
 	}
+	if d := selection.decision; d != nil && len(d.states) > 0 {
+		// 同一组内保留轮询、优先复用和订阅复查的顺序。实际空位仍在下方持锁检查。
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return d.states[p.accounts[candidates[i].index].ID] == DecisionWorkerReady &&
+				d.states[p.accounts[candidates[j].index].ID] != DecisionWorkerReady
+		})
+	}
 	if selection.PreferDrive {
 		sort.SliceStable(candidates, func(left, right int) bool {
 			leftAcc := p.accounts[candidates[left].index]
@@ -4014,6 +4022,9 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			continue
 		}
 		waitable = true
+		if d := selection.decision; d != nil && (d.failed[account.ID] || d.states[account.ID] == DecisionWorkerUnavailable) {
+			continue
+		}
 		if len(account.subscriptionProbes) > 0 && account.subscriptionProbes[subscriptionKey(account, selection.ModelID)] {
 			continue
 		}

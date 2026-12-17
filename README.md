@@ -774,6 +774,7 @@ cp .env.example .env
 - `MAX_ACTIVE_WORKERS`：峰值 Worker 上限，调低时关闭多出的空闲 Worker
 - `WARM_STARTUP_CONCURRENCY`：同时冷启动的 Camoufox Worker 数
 - `PER_ACCOUNT_CONCURRENCY` 控制单账户的普通请求并发。每个支持 `createDecision` 的账户另有 2 个固定的 Decision 槽位，供 `gemini-decision-1`、`gemini-decision-2` 等模型共用。两类槽位互不借用。一次请求中的多个问题只占一个槽位。
+- 启用 `DISABLE_REQUEST_QUEUE` 时，Decision 优先选择 Worker 已就绪且有 Decision 空位的账户，再按需冷启动。发送前拿不到 Worker 就立即换到其他合格账户，不等待空位。所有合格账户都无法接单时返回 HTTP 503。指定账户的请求只尝试该账户。
 
 ### 端口配置
 

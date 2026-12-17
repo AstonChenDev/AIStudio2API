@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -14,12 +15,22 @@ const (
 	decisionSlotsPerAccount = 2 // 所有 Decision 模型共享，独立于普通并发配置
 )
 
+// DecisionWorkerState 表示免排队选号时的 Worker 状态。未记录的账号可以按需冷启动。
+type DecisionWorkerState uint8
+
+const (
+	DecisionWorkerReady DecisionWorkerState = iota + 1
+	DecisionWorkerUnavailable
+)
+
 // DecisionRequest 是 Decisions API 请求，Model 为实时目录中带 createDecision 方法的模型，Input 为各问题共用的输入
 type DecisionRequest struct {
 	Model     string
 	Input     []Part
 	Questions []DecisionQuestion
 	AccountID string
+	// WorkerStates 在每次免排队选号前返回独立快照，在账户池加锁前读取 Worker 状态。
+	WorkerStates func() map[string]DecisionWorkerState `json:"-"`
 }
 
 // DecisionQuestion 是一个决策问题，Type 为 noul、choice 或 score
@@ -95,11 +106,48 @@ var decisionModalities = map[int64]string{1: "text", 2: "image", 3: "audio"}
 func (s *PooledService) CreateDecision(ctx context.Context, request DecisionRequest) (DecisionResult, error) {
 	request.Model = strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
 	selection := AccountSelection{ModelID: request.Model, Method: decisionMethod, AccountID: strings.TrimSpace(request.AccountID)}
+	if _, leased := AccountLeaseFromContext(ctx); !leased && RequestQueueDisabled(ctx) {
+		// 本次选号期间始终免排队，避免配置热更新后等待已排除的账号。
+		ctx = ContextWithRequestQueuePolicy(ctx, func() bool { return true })
+		selection.decision = &decisionRouting{snapshot: request.WorkerStates}
+	}
 	return withAccountAttempts(ctx, s, selection, request.Model, func(ctx context.Context, accountID string) (DecisionResult, error) {
 		request.AccountID = accountID
 		return s.client.CreateDecision(ctx, request)
 	})
 }
+
+// decisionRouting 仅在本次请求内排除没拿到 Worker 的账号，不写模型冷却或消耗订阅换号次数。
+type decisionRouting struct {
+	snapshot func() map[string]DecisionWorkerState
+	states   map[string]DecisionWorkerState
+	failed   map[string]bool
+}
+
+func (d *decisionRouting) refresh() {
+	if d.snapshot != nil {
+		d.states = d.snapshot()
+	}
+}
+
+// excludeFailedWorker 只在尚未发送且未获得 Worker 时换号，归还租约沿用通用路径。
+func (d *decisionRouting) excludeFailedWorker(id string, err error) bool {
+	var unavailable *decisionWorkerError
+	if !errors.As(err, &unavailable) {
+		return false
+	}
+	if d.failed == nil {
+		d.failed = make(map[string]bool)
+	}
+	d.failed[id] = true
+	return true
+}
+
+// decisionWorkerError 只标记发送前获取 Worker 的失败。发送后即使出现相同的错误也不能按本地容量重放。
+type decisionWorkerError struct{ cause error }
+
+func (e *decisionWorkerError) Error() string { return e.cause.Error() }
+func (e *decisionWorkerError) Unwrap() error { return e.cause }
 
 // CreateDecision 发送 CreateDecision 并返回各问题的回答
 func (c *Client) CreateDecision(ctx context.Context, request DecisionRequest) (DecisionResult, error) {
