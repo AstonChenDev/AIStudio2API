@@ -518,6 +518,17 @@ func setPartThoughtSignature(wire []any, signature string) []any {
 	return setWireField(wire, 14, signature)
 }
 
+// WithoutThoughtSignature 返回移除思考签名的副本，不改写历史记录中共享的函数调用。
+func (part Part) WithoutThoughtSignature() Part {
+	part.ThoughtSignature = ""
+	if part.FunctionCall != nil {
+		call := *part.FunctionCall
+		call.ThoughtSignature = ""
+		part.FunctionCall = &call
+	}
+	return part
+}
+
 // stripThoughtSignatures 移除对话中的思考签名：仅含签名的 Part 丢弃，其余清空签名
 // 清除后的函数调用在 encodePart 时自动补写 skip_thought_signature_validator
 func stripThoughtSignatures(contents []Content) []Content {
@@ -528,13 +539,7 @@ func stripThoughtSignatures(contents []Content) []Content {
 			if !part.payload() {
 				continue
 			}
-			part.ThoughtSignature = ""
-			if part.FunctionCall != nil {
-				call := *part.FunctionCall
-				call.ThoughtSignature = ""
-				part.FunctionCall = &call
-			}
-			parts = append(parts, part)
+			parts = append(parts, part.WithoutThoughtSignature())
 		}
 		if len(parts) > 0 {
 			content.Parts = parts

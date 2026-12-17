@@ -520,6 +520,8 @@ curl http://127.0.0.1:2048/v1beta/models/gemini-2.5-flash-preview-tts:generateCo
 
 需要可下载的 HTTPS 链接时，在 Gemini `generateContent`、`streamGenerateContent` 或 OpenAI `/v1/images/generations` 的 JSON 顶层传 `"response_format": "url"`。改图使用 `/v1/images/edits` 的同名 multipart 字段。省略时保留原有响应方式。开启前请配置[腾讯云 COS 图片交付](docs/protocol.md#cos-image-urls)。
 
+Gemini URL 模式的流式和非流式响应都会省略 `thoughtSignature`。需要把签名带入下一轮改图时，请省略顶层 `response_format` 或指定 `b64_json`。
+
 ```bash
 curl http://127.0.0.1:2048/v1/images/generations \
   -H "Authorization: Bearer 123" \

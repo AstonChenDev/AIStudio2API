@@ -180,16 +180,19 @@ func TestImageURLResponses(t *testing.T) {
 							t.Fatalf("Gemini metadata: %s", raw)
 						}
 						part := parts[1].(map[string]any)
-						if part["thoughtSignature"] != "test-signature" {
-							t.Fatal("missing thought signature")
-						}
 						if format == "url" {
+							if strings.Contains(raw, `"thoughtSignature"`) {
+								t.Fatal("URL response contains a thought signature")
+							}
 							file := part["fileData"].(map[string]any)
 							if file["mimeType"] != "image/png" {
 								t.Fatal("wrong MIME")
 							}
 							link = file["fileUri"].(string)
 						} else {
+							if part["thoughtSignature"] != "test-signature" {
+								t.Fatal("inline response lost its thought signature")
+							}
 							encoded = part["inlineData"].(map[string]any)["data"].(string)
 						}
 					} else {
@@ -284,10 +287,87 @@ func TestGeminiImageDeliveryPrecedence(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			imageTestHandler(f, upload, nil).ServeHTTP(w, req)
+			if strings.Contains(w.Body.String(), `"thoughtSignature"`) != (tc.name != "cos") {
+				t.Fatalf("unexpected %s signature handling", tc.name)
+			}
 			if w.Code != 200 || !json.Valid(w.Body.Bytes()) || !strings.Contains(w.Body.String(), tc.want) || (uploads.Load() == 1) != (tc.name == "cos") {
 				t.Fatalf("unexpected %s delivery: %s", tc.name, w.Body.String())
 			}
 		})
+	}
+}
+
+// signedImageFixture 覆盖图片前后的独立签名、带签名的文本、思考草图和终帧图片。
+type signedImageFixture struct {
+	*imageFixture
+	signature string
+}
+
+func (f signedImageFixture) Generate(context.Context, aistudio.GenerateRequest) (<-chan aistudio.Event, error) {
+	events := make(chan aistudio.Event, 6)
+	sig := aistudio.Event{Kind: aistudio.EventThoughtSignature, Part: aistudio.Part{ThoughtSignature: f.signature}}
+	events <- sig
+	events <- aistudio.Event{Kind: aistudio.EventText, Part: aistudio.Part{Text: "caption", ThoughtSignature: f.signature}}
+	events <- aistudio.Event{Kind: aistudio.EventReasoning, Part: aistudio.Part{
+		Thought: true, InlineData: aistudio.NewBlob("image/png", f.png), ThoughtSignature: f.signature,
+	}}
+	events <- aistudio.Event{Kind: aistudio.EventMedia, FinishFrame: true, Part: aistudio.Part{
+		InlineData: aistudio.NewBlob("image/png", f.png), ThoughtSignature: f.signature,
+	}}
+	events <- sig
+	events <- aistudio.Event{Kind: aistudio.EventFinish, FinishReason: "stop", Usage: &aistudio.Usage{OutputTokens: 42, TotalTokens: 42}}
+	close(events)
+	return events, nil
+}
+
+func TestGeminiImageURLSignatureFrames(t *testing.T) {
+	f := signedImageFixture{newImageFixture(t), strings.Repeat("A", 1<<20)}
+	for _, method := range []string{"generateContent", "streamGenerateContent", "streamGenerateContent?alt=sse"} {
+		t.Run(method, func(t *testing.T) {
+			var uploads atomic.Int32
+			handler := NewHandler(f, Config{
+				APIKeys: func() string { return "" },
+				UploadImage: func(context.Context, string, string, io.Reader, int64) (string, error) {
+					uploads.Add(1)
+					return signedImage, nil
+				},
+			})
+			req := httptest.NewRequest("POST", "/v1beta/models/test-image:"+method, strings.NewReader(
+				`{"contents":[{"parts":[{"text":"draw"}]}],"response_format":"url","generationConfig":{"thinkingConfig":{"includeThoughts":true}}}`))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != 200 || w.Body.Len() >= 4096 || uploads.Load() != 1 {
+				t.Fatalf("HTTP %d, response bytes=%d, uploads=%d", w.Code, w.Body.Len(), uploads.Load())
+			}
+			raw := w.Body.String()
+			for _, unwanted := range []string{`"thoughtSignature"`, `"inlineData"`, `"text":""`} {
+				if strings.Contains(raw, unwanted) {
+					t.Fatalf("unexpected %s in URL response", unwanted)
+				}
+			}
+			for _, want := range []string{`"text":"caption"`, `"fileUri"`, `"finishReason":"STOP"`, `"totalTokenCount":42`} {
+				if strings.Count(raw, want) != 1 {
+					t.Fatalf("expected one %s in URL response", want)
+				}
+			}
+		})
+	}
+}
+
+func TestGeminiURLFunctionCallSignature(t *testing.T) {
+	call := &aistudio.FunctionCall{ID: "call", Name: "lookup", ThoughtSignature: "call-signature"}
+	event := aistudio.Event{Kind: aistudio.EventToolCall, Part: aistudio.Part{
+		ThoughtSignature: "part-signature", FunctionCall: call,
+	}}
+	got, err := (&server{}).deliverMedia(t.Context(), geminiDelivery{imageURL: true}, event)
+	if err != nil || got.FunctionCall == nil || got.FunctionCall.ID != call.ID {
+		t.Fatal("missing function call")
+	}
+	if _, ok := geminiOutputPart(got.Part)["thoughtSignature"]; ok {
+		t.Fatal("function call signature resurfaced in URL mode")
+	}
+	if event.ThoughtSignature != "part-signature" || call.ThoughtSignature != "call-signature" {
+		t.Fatal("original event changed")
 	}
 }
 
@@ -315,9 +395,9 @@ func TestGeminiImageURLSkipsDrafts(t *testing.T) {
 		t.Fatal("unexpected draft upload")
 		return "", nil
 	}}}
-	draft := aistudio.Event{Kind: aistudio.EventReasoning, Part: aistudio.Part{Thought: true, ThoughtSignature: "keep", InlineData: aistudio.NewBlob("image/png", []byte("draft"))}}
+	draft := aistudio.Event{Kind: aistudio.EventReasoning, Part: aistudio.Part{Thought: true, ThoughtSignature: "draft-signature", InlineData: aistudio.NewBlob("image/png", []byte("draft"))}}
 	got, err := s.deliverMedia(t.Context(), geminiDelivery{imageURL: true}, draft)
-	if err != nil || got.InlineData != nil || got.ExternalMedia != nil || got.ThoughtSignature != "keep" {
+	if err != nil || got.HasContent() {
 		t.Fatal("unexpected thought image delivery")
 	}
 	external := aistudio.Event{Kind: aistudio.EventMedia, Part: aistudio.Part{ExternalMedia: &aistudio.ExternalMedia{MIME: "image/png", URL: "https://upstream.example/image"}}}

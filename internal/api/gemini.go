@@ -1129,13 +1129,17 @@ type geminiOutputOptions struct {
 
 // deliverMedia 处理流式与非流式的媒体交付，COS 和 Files API 共用 fileData 响应结构。
 func (s *server) deliverMedia(ctx context.Context, delivery geminiDelivery, event aistudio.Event) (aistudio.Event, error) {
+	if delivery.imageURL {
+		// 签名也可能附在文本或单独的事件中。编码前统一清除，空事件由 HasContent 跳过。
+		event.Part = event.Part.WithoutThoughtSignature()
+	}
 	media := event.InlineData
 	if delivery.imageURL && event.ExternalMedia != nil && strings.HasPrefix(event.ExternalMedia.MIME, "image/") {
 		// 禁止把未上传到本服务 COS 的上游地址误当作签名链接返回。
 		return event, errors.New("image URL delivery requires image bytes from the upstream model")
 	}
 	if delivery.imageURL && media != nil && strings.HasPrefix(media.MIME, "image/") {
-		// 思考草图不上传，也不把它们作为 Base64 发送；保留签名用于多轮对话。
+		// 思考草图不上传，也不把它们作为 Base64 发送。
 		event.InlineData = nil
 		if event.Kind == aistudio.EventReasoning || event.Thought {
 			return event, nil

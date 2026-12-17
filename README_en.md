@@ -520,6 +520,8 @@ curl http://127.0.0.1:2048/v1beta/models/gemini-2.5-flash-preview-tts:generateCo
 
 For a 24-hour signed HTTPS download link, set `"response_format": "url"` at the top level of Gemini `generateContent`, `streamGenerateContent` or OpenAI `/v1/images/generations`. Use the same multipart field for `/v1/images/edits`. Omitting the field preserves the original delivery mode. Configure [Tencent Cloud COS image delivery](docs/protocol.md#cos-image-urls) before requesting URLs.
 
+Gemini URL mode omits `thoughtSignature` from both streaming and non-streaming responses. To reuse signatures for multi-turn image edits, omit the top-level `response_format` or set it to `b64_json`.
+
 ```bash
 curl http://127.0.0.1:2048/v1/images/generations \
   -H "Authorization: Bearer 123" \

@@ -893,7 +893,7 @@ Part 文本带 `part[12]=1` 时属于 reasoning summary，普通文本属于可�
 | OpenAI Chat | assistant tool call 的 `extra_content.google.thought_signature` | tool call 的同名扩展字段 |
 | OpenAI Responses | `reasoning.encrypted_content` 紧邻后续 `function_call` | `include` 含 `reasoning.encrypted_content` 时为 reasoning item 的 `encrypted_content` |
 | Anthropic | `thinking` block 的 `signature` 或 `redacted_thinking` block 的 `data` | thinking block 的 `signature` |
-| Gemini | 数据 Part 或独立 Part 的 `thoughtSignature` | Part 的 `thoughtSignature` |
+| Gemini | 数据 Part 或独立 Part 的 `thoughtSignature`（COS 图片 URL 模式省略） | Part 的 `thoughtSignature` |
 
 OpenAI Chat 的 assistant tool call 未带 `extra_content` 时，服务按调用 ID、函数名和参数补回本进程最近签发的签名；查不到时写入 `skip_thought_signature_validator`。
 
@@ -3266,7 +3266,7 @@ Content 字段为 `role` 与 `parts`。Part oneof：
 | civic answers | `enableEnhancedCivicAnswers` |
 | speech | `speechConfig` |
 
-`thinkingConfig.includeThoughts` 为 `true` 时输出 `thought:true` 的思考 Part，省略或为 `false` 时不输出思考正文；思考签名照常随 Part 返回，`thoughtsTokenCount` 照常统计。`thinkingConfig.thinkingBudget` 为 `-1`（动态思考）时使用模型默认思考设置，与模型名后缀 `(-1)` 相同。
+`thinkingConfig.includeThoughts` 为 `true` 时输出 `thought:true` 的思考 Part，省略或为 `false` 时不输出思考正文。该开关不控制思考签名。[COS 图片 URL 模式](#cos-image-urls)省略 `thoughtSignature`，其他模式保留上游签名，`thoughtsTokenCount` 照常统计。`thinkingConfig.thinkingBudget` 为 `-1`（动态思考）时使用模型默认思考设置，与模型名后缀 `(-1)` 相同。
 
 `responseFormat` 取单个对象 `{text?,image?,audio?}` 或这类对象的数组：
 
@@ -3302,7 +3302,8 @@ Gemini 请求示例（`POST /v1beta/models/{model}:generateContent` 或 `POST /v
 ```
 
 - 省略顶层字段时行为不变，Gemini 仍遵循原生 `generationConfig.responseFormat.image.delivery`。显式 `b64_json` 返回内联图片，显式 `url` 上传到 COS，两者均优先于该原生图片设置。音频交付和 Interactions 原有的 `response_format` 结构不变。
-- 每张最终图片按指定的格式和尺寸处理后以随机名上传到 `images/YYYY/MM/DD/`。URL 模式不上传或内联 Gemini 思考草图，保留多轮签名。任何持有签名链接的人在 24 小时内均可下载。链接过期不会删除对象，如需三天后清理，请在 COS 上为 `images/` 前缀配置生命周期。
+- Gemini 的 `response_format=url` 仅在响应端去掉所有 Part 的 `thoughtSignature`，跳过独立签名和思考草图。非流式 JSON、SSE 和流式 JSON 数组均保留图片链接、正文、结束原因与用量。需要回传原始签名做多轮编辑时，省略顶层字段或指定 `b64_json`。
+- 每张最终图片按指定的格式和尺寸处理后以随机名上传到 `images/YYYY/MM/DD/`。任何持有签名链接的人在 24 小时内均可下载。链接过期不会删除对象，如需三天后清理，请在 COS 上为 `images/` 前缀配置生命周期。
 - 格式不合法返回 400。缺少有效配置时在生成前返回 503。上传失败返回错误，已开始的流通过流内错误报告，不回退到 Base64。已上传的对象按桶生命周期处理。请求账本省略含 COS 签名的正文，保留字节统计。
 
 #### Gemini Files API 交付
