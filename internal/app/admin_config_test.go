@@ -25,6 +25,7 @@ func (s *stubStateService) State() string { return s.state }
 func TestAdminConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	cfg := config.Default()
+	cfg.SubscriptionSwitches = 7
 	cfg.AdminAuthEnabled = true
 	cfg.AdminUsername = "operator"
 	cfg.AdminPassword = "test-password"
@@ -69,7 +70,7 @@ func TestAdminConfig(t *testing.T) {
 	if saved.ImageCOS != cfg.ImageCOS {
 		t.Fatal("admin changes must preserve server-side image storage settings")
 	}
-	if !saved.AutoStart || !saved.DisableRequestQueue || saved.AccountSwitchInterval != "5" || saved.MaxQuotaSwitches != "1" {
+	if saved.SubscriptionSwitches != 7 || !saved.AutoStart || !saved.DisableRequestQueue || saved.AccountSwitchInterval != "5" || saved.MaxQuotaSwitches != "1" {
 		t.Fatalf("saved fields mismatch: auto_start=%v disable_request_queue=%v interval=%q quota=%q", saved.AutoStart, saved.DisableRequestQueue, saved.AccountSwitchInterval, saved.MaxQuotaSwitches)
 	}
 	stateSvc := &stubStateService{state: "RUNNING"}

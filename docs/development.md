@@ -371,7 +371,8 @@ Camoufox 运行中与服务的 WebDriver BiDi 连接断开时，服务最多等 
 | `PER_ACCOUNT_CONCURRENCY` | 单账号普通请求并发上限，另有 2 个固定的 Decision 槽位 | `2` |
 | `ROUTING_STRATEGY` | 账户选择策略 | `round-robin` |
 | `ACCOUNT_ORDER` | `fill-first` 的账户顺序 | 空 |
-| `MAX_ACCOUNT_SWITCHES` | 非额度失败的换号次数上限 | `3` |
+| `MAX_ACCOUNT_SWITCHES` | 普通失败的换号次数上限 | `3` |
+| `MAX_SUBSCRIPTION_SWITCHES` | 明确的模型订阅拒绝换号上限 | `20` |
 | `UPSTREAM_CHANNELS` | 生成请求的上游通道 | `playground` |
 | `MODEL_MAPPING` | 模型别名映射 | 空 |
 | `MODEL_CHANNELS` | 按模型指定上游通道 | 空 |
@@ -416,7 +417,7 @@ Camoufox 运行中与服务的 WebDriver BiDi 连接断开时，服务最多等 
 - `WARM_STARTUP_CONCURRENCY`：限制按需扩容时的冷启动数，预热逐个启动；`WAA_BACKEND=spidermonkey` 时不限制
 - `ROUTING_STRATEGY`：账户轮询 `round-robin` 或粘性优先 `fill-first`
 - `ACCOUNT_ORDER`：逗号分隔的账户 ID，`fill-first` 依次使用并按此顺序预热，未列出的账户排在后面并按 ID 排序；保存后立即生效
-- `MAX_ACCOUNT_SWITCHES`：一个请求因上游 403、404、5xx、连接断开、首字超时等非额度失败换号的次数上限，`0` 为不换号，登录失效与额度失败不计入；保存后立即生效
+- `MAX_ACCOUNT_SWITCHES`：一个请求因上游 403、404、5xx、连接断开、首字超时等非额度失败换号的次数上限，`0` 为不换号，登录失效、订阅拒绝与额度失败不计入，保存后立即生效
 - `UPSTREAM_CHANNELS`：`playground`、`build`（旧通道，上游已停用其生成），逗号分隔
 - `MODEL_MAPPING`：逗号分隔，每项以最后一个 `:` 分成别名与模型 ID；保存后立即生效
 - `MODEL_CHANNELS`：逗号分隔，每项以最后一个 `:` 分成模型 ID 与通道 `playground` 或 `build`；保存后立即生效
@@ -448,7 +449,7 @@ Camoufox 运行中与服务的 WebDriver BiDi 连接断开时，服务最多等 
 取值规则：
 
 - `LISTEN_ADDR` 与 `PREVIEW_LISTEN_ADDR` 使用 `host:port`，端口范围为 `1..65535`
-- 时长和容量字段必须为正值，`MAX_ACCOUNT_SWITCHES` 为非负整数
+- 时长和容量字段必须为正值，`MAX_ACCOUNT_SWITCHES` 与 `MAX_SUBSCRIPTION_SWITCHES` 为非负整数
 - `WARM_STARTUP_CONCURRENCY` 的有效范围为 `1..MAX_ACTIVE_WORKERS`；没有设置 `WARM_WORKER_LIMIT` 或 `WARM_STARTUP_CONCURRENCY` 时取默认值且不超过 `MAX_ACTIVE_WORKERS`
 - 全局代理 URL 使用 `http`、`https` 或 `socks5` 的 origin 形状，可带 `user:password@` 认证信息
 - 命令行 `--auth` 与 `--proxy` 会覆盖每次启动生成服务时读取的保存值
@@ -576,7 +577,7 @@ POST /api/control/start
 | --- | --- |
 | `benefit_tier` | 账户权益：`0` Free、`1` Pro、`2` Ultra、`3` Plus |
 | `catalog_fingerprint` | 目录指纹，与 `catalog.json` 一致时采用目录缓存 |
-| `model_access` | `{state,checked_at,reason?}`，成功状态为 `verified` |
+| `model_access` | `{state,checked_at,reason?}`，成功状态为 `verified`。订阅拒绝单独使用 `subscription:<规范模型 ID>` 键和 `denied` 状态，解除后保留时间防止旧账本覆盖 |
 | `cooldowns` | `{until,reason?,level?,fallback?,rejected_size?,rejected_until?,rejected_level?}` |
 | `resources` | `{kind?,name?,mime?,size?,purpose?,created_at,video?,alias?,sha256?,video_duration?,used_at?,display_name?,expires_at?}` |
 | `proxy` | 从 `PROXY` 代理池分配给账户的代理 |
@@ -618,8 +619,10 @@ POST /api/control/start
 
 换号与重放：
 
-- 未固定账户的请求遇到可重试的 401、403、404、429、5xx、收到响应前的连接断开或单账户初始化超时时，可以在首个上游语义事件前继续切换尚未尝试的同能力账户；额度以外的失败最多换 `MAX_ACCOUNT_SWITCHES` 次，额度失败不计入
-- 上游以 403、协议错误码 7 拒绝账户（官网不跳转拒绝页的情形）时，自上次成功后第一次被拒只换号；没有其他账户可换时在该账户上重试一次；连续第二次被拒起，该账户在该模型上冷却 1、5、15、30、60 分钟，成功一次后重新计数
+- 未固定账户的请求遇到可重试的 401、403、404、429、5xx、收到响应前的连接断开或单账户初始化超时时，可以在首个上游语义事件前继续切换尚未尝试的同能力账户；普通错误最多换 `MAX_ACCOUNT_SWITCHES` 次，额度耗尽和明确订阅拒绝另计
+- 当上游 HTTP 403、协议码 7 且消息包含 `subscription does not include access to this model` 时，立即按账户和规范模型 ID 排除 24 小时，跨生成通道和别名生效。自动选号优先尝试近期成功的可用候选，最多换 `MAX_SUBSCRIPTION_SWITCHES` 次（默认 20 次，即连同第一次最多尝试 21 个账号）。设置为 0 时仍记录排除。该项由环境或 `.env` 配置，管理页保存其他配置时保留。指定账户、API key 和模型绑定仍然生效。流式交付内容后仅记录，不重放。
+- 启动及运行时换代读取最近 24 小时的失败尝试和请求终态，以请求结束时间合并同账号、同模型的证据。后续成功覆盖历史拒绝。排除到期后下一条实际业务请求取得独占复查资格，成功后恢复，再次明确拒绝则重新计时。无需后台试生成。管理页清除该项或订阅档位变化时可提前解除。
+- 其他上游 403、协议错误码 7 拒绝账户（官网不跳转拒绝页的情形）时，自上次成功后第一次被拒只换号；没有其他账户可换时在该账户上重试一次；连续第二次被拒起，该账户在该模型上冷却 1、5、15、30、60 分钟，成功一次后重新计数
 - Drive 引用随需要临时复制到生成账户，显式账户和视频任务保持账户绑定
 - Chrome 导入状态保留续签材料，HTTP `401` 时在同一固定出口续签一次、重建该账户 WAA runtime 并重放请求
 
@@ -703,7 +706,7 @@ Worker 容量由热池目标、活动上限和单账户并发共同约束。
 - 同一账号同一模型在拒绝后依次等待 5、15、30、60 分钟，之后每次等待 60 分钟。免排队复查不因输入更小而提前。成功后恢复正常调度。即使请求取消或网络失败，进程内也至少间隔 5 分钟才会再次复查。
 - 复查沿用用户请求，不发送后台探测。复查启动后不再换号、对冲或改用其他模型。客户端收到真实的上游结果，用量日志中可查“套餐限额复查”。管理端号池把套餐限额计为“额度受限”，从“已用尽”中单列出来。
 
-启用排队时，全部候选账户都在冷却，且本请求累计排队已到 1 分钟、最早恢复晚于剩余时长或最早恢复的是权限拒绝冷却时，套餐限额、每日限额与权限拒绝冷却中的账户仍接收请求。上游按每个请求判定是否放行：额度用尽后较短的请求仍可能完成，权限拒绝也是间歇出现。
+启用排队时，全部候选账户都在冷却，且本请求累计排队已到 1 分钟、最早恢复晚于剩余时长或最早恢复的是权限拒绝冷却时，套餐限额、每日限额与权限拒绝冷却中的账户仍接收请求。上游按每个请求判定是否放行：额度用尽后较短的请求仍可能完成，普通权限拒绝也会间歇出现。明确的模型订阅排除始终生效，不能通过额度回退选中。
 
 - 同一请求依次发往这些账户、每个账户一次，上游放行即完成
 - 被拒的账户按上游原因更新冷却，套餐限额的恢复时间只精确到分钟，再次被拒算出的恢复时刻与已有冷却相差不到 1 分钟时沿用已有的恢复时刻；全部拒绝时按最后一次的原因返回 429 或 503

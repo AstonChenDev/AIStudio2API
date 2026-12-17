@@ -56,6 +56,7 @@ var configFields = []configField{
 		set: setMaxAccountSwitches,
 		get: func(c Config) string { return strconv.Itoa(c.MaxAccountSwitches) },
 	},
+	nonNegativeIntField("MAX_SUBSCRIPTION_SWITCHES", func(c *Config) *int { return &c.SubscriptionSwitches }),
 	textField("ACCOUNT_SWITCH_INTERVAL", func(c *Config) *string { return &c.AccountSwitchInterval }, lowerTrim),
 	textField("MAX_QUOTA_SWITCHES", func(c *Config) *string { return &c.MaxQuotaSwitches }, lowerTrim),
 	{
@@ -145,6 +146,7 @@ const FirstEventHedgeAuto = "auto"
 const FirstEventTimeoutOff = "off"
 
 const DefaultMaxAccountSwitches = 3
+const DefaultSubscriptionSwitches = 20
 
 // AccountSwitchIntervalOff 表示换号前不等待最短间隔
 const AccountSwitchIntervalOff = "off"
@@ -223,6 +225,7 @@ type Config struct {
 	RoutingStrategy        string
 	AccountOrder           string
 	MaxAccountSwitches     int
+	SubscriptionSwitches   int
 	AccountSwitchInterval  string
 	MaxQuotaSwitches       string
 	UpstreamChannels       []string
@@ -292,6 +295,7 @@ func Default() Config {
 		PerAccountConcurrency:  defaultAccountConcurrency,
 		RoutingStrategy:        "round-robin",
 		MaxAccountSwitches:     DefaultMaxAccountSwitches,
+		SubscriptionSwitches:   DefaultSubscriptionSwitches,
 		AccountSwitchInterval:  AccountSwitchIntervalOff,
 		MaxQuotaSwitches:       MaxQuotaSwitchesOff,
 		UpstreamChannels:       []string{"playground"},
@@ -475,6 +479,12 @@ var configChecks = []configCheck{
 	{[]string{"ROUTING_STRATEGY"}, func(c Config) error {
 		if c.RoutingStrategy != "round-robin" && c.RoutingStrategy != "fill-first" {
 			return fmt.Errorf("ROUTING_STRATEGY 必须是 round-robin 或 fill-first")
+		}
+		return nil
+	}},
+	{[]string{"MAX_SUBSCRIPTION_SWITCHES"}, func(c Config) error {
+		if c.SubscriptionSwitches < 0 {
+			return fmt.Errorf("MAX_SUBSCRIPTION_SWITCHES 必须是 0 或正整数")
 		}
 		return nil
 	}},

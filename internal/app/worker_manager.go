@@ -1131,7 +1131,8 @@ func (manager *accountWorkerManager) classifyBootstrapCandidates(
 		groups, err := manager.pool.ClassifyCandidates(ctx, aistudio.AccountSelection{
 			ModelID: modelID, Method: "generateContent",
 		}, warm)
-		if errors.Is(err, aistudio.ErrModelNotFound) {
+		var denied *aistudio.AllCoolingError
+		if errors.Is(err, aistudio.ErrModelNotFound) || (errors.As(err, &denied) && denied.Reason == aistudio.SubscriptionDenialReason) {
 			continue
 		}
 		if err != nil {

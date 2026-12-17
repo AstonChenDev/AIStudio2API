@@ -944,6 +944,7 @@ func withAccountAttempts[T any](ctx context.Context, s *PooledService, selection
 	limit := accountAttemptLimit(s.pool, leased || selection.AccountID != "")
 	var result T
 	var requestErr error
+	subscriptionFailures := 0
 	for attempt := 0; attempt < limit; attempt++ {
 		lease, owned, err := acquireQueuedLease(ctx, s.pool, selection)
 		if err != nil {
@@ -962,6 +963,14 @@ func withAccountAttempts[T any](ctx context.Context, s *PooledService, selection
 				lease.MarkAuthenticationValid(),
 				s.pool.ClearCooldownIfGeneration(accountID, cooldownScope, lease.ModelAccessGeneration(), lease.CheckedAt()),
 			)
+			if lease.SubscriptionProbe() && selection.ModelAccessScope == "" && stateErr == nil {
+				_, stateErr = s.pool.MarkModelAccessVerifiedIfGeneration(accountID, cooldownScope, lease.ModelAccessGeneration(), lease.CheckedAt())
+			}
+		} else if selection.ModelAccessScope == "" && SubscriptionDenied(requestErr) {
+			_, stateErr = lease.MarkSubscriptionDenied(selection.ModelID, time.Now())
+			subscriptionFailures++
+			selection.PreferVerified = true
+			retryable = subscriptionFailures <= s.pool.SubscriptionSwitches()
 		} else if DefinitiveAuthenticationFailure(requestErr) {
 			stateErr = lease.ConfirmAuthenticationFailure(ctx, requestErr)
 		} else if denial := RestrictionDenial(requestErr); denial != nil {
@@ -1059,6 +1068,7 @@ func (s *PooledService) Generate(ctx context.Context, request GenerateRequest) (
 		pinned = true
 	}
 	var requestErr error
+	subscriptionFailures := 0
 	for attempt := 0; attempt < accountAttemptLimit(s.pool, pinned); attempt++ {
 		lease, owned, err := resolveAccountLease(ctx, s.pool, selection)
 		if err != nil {
@@ -1081,7 +1091,12 @@ func (s *PooledService) Generate(ctx context.Context, request GenerateRequest) (
 		requestErr = err
 		retryable := retryableAccountError(err)
 		var stateErr error
-		if owned && retryable {
+		if owned && SubscriptionDenied(err) {
+			_, stateErr = lease.MarkSubscriptionDenied(modelID, time.Now())
+			subscriptionFailures++
+			selection.PreferVerified = true
+			retryable = subscriptionFailures <= s.pool.SubscriptionSwitches()
+		} else if owned && retryable {
 			stateErr = s.markRetryableFailure(ctx, lease, lease.CooldownScope(modelID), err)
 		}
 		if owned {
@@ -1164,7 +1179,11 @@ func forwardEventsWithLease(
 		}
 		if event.Kind == EventError {
 			terminal = true
-			if DefinitiveAuthenticationFailure(event.Err) {
+			if SubscriptionDenied(event.Err) {
+				if _, err := lease.MarkSubscriptionDenied(modelID, time.Now()); err != nil {
+					event.Err = errors.Join(event.Err, err)
+				}
+			} else if DefinitiveAuthenticationFailure(event.Err) {
 				if err := lease.ConfirmAuthenticationFailure(ctx, event.Err); err != nil {
 					event.Err = errors.Join(event.Err, err)
 				}
@@ -1188,13 +1207,18 @@ func forwardEventsWithLease(
 			if err := lease.MarkAuthenticationValid(); err != nil {
 				slog.Error("账户认证状态保存失败", "account", accountID, "error", err)
 			}
-			go func() {
+			mark := func() {
 				if _, err := pool.MarkModelAccessVerifiedIfGeneration(
 					accountID, lease.CooldownScope(modelID), accessGeneration, checkedAt,
 				); err != nil {
 					slog.Error("账户模型资格保存失败", "account", accountID, "model", modelID, "error", err)
 				}
-			}()
+			}
+			if lease.SubscriptionProbe() {
+				mark()
+			} else {
+				go mark()
+			}
 		}
 	}
 }

@@ -736,6 +736,7 @@ func (p *AccountPool) callableModelsLocked(targets []*Account) map[string][]stri
 		routes[id] = resolved
 		return resolved
 	}
+	now := time.Now()
 	callable := make(map[string][]string, len(targets))
 	for _, account := range targets {
 		ids := make([]string, 0, len(account.Models))
@@ -746,6 +747,9 @@ func (p *AccountPool) callableModelsLocked(targets []*Account) map[string][]stri
 		for index := range account.Models {
 			model := &account.Models[index]
 			if scope, bound := p.modelScopeLocked(model.ID); modelUnavailableReason(*model) != "" || bound && !slices.Contains(scope, account.ID) {
+				continue
+			}
+			if access := account.runtime.ModelAccess[subscriptionPrefix+model.ID]; access.State == subscriptionDenied && access.CheckedAt.Add(SubscriptionDenialTTL).After(now) {
 				continue
 			}
 			resolved := routeFor(model.ID)
@@ -764,6 +768,9 @@ func (p *AccountPool) callableModelsLocked(targets []*Account) map[string][]stri
 					continue
 				}
 				if scope, bound := p.modelScopeLocked(model.ID); bound && !slices.Contains(scope, account.ID) {
+					continue
+				}
+				if access := account.runtime.ModelAccess[subscriptionPrefix+model.ID]; access.State == subscriptionDenied && access.CheckedAt.Add(SubscriptionDenialTTL).After(now) {
 					continue
 				}
 				resolved := routeFor(model.ID)

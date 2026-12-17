@@ -1832,6 +1832,7 @@ func (admin *runtimeAdmin) UpdateRuntimeConfig(_ context.Context, value api.Runt
 		RoutingStrategy:        value.RoutingStrategy,
 		AccountOrder:           strings.TrimSpace(value.AccountOrder),
 		MaxAccountSwitches:     value.MaxAccountSwitches,
+		SubscriptionSwitches:   saved.SubscriptionSwitches,
 		AccountSwitchInterval:  strings.ToLower(strings.TrimSpace(value.AccountSwitchInterval)),
 		MaxQuotaSwitches:       strings.ToLower(strings.TrimSpace(value.MaxQuotaSwitches)),
 		UpstreamChannels:       value.UpstreamChannels,
@@ -1892,6 +1893,12 @@ func (admin *runtimeAdmin) Cooldowns(context.Context) ([]api.AdminCooldown, erro
 		}
 		for key, cooldown := range account.Cooldowns {
 			if key == "*" || !cooldown.Active(now) {
+				continue
+			}
+			if model, sub := aistudio.SubscriptionScopeModel(key); sub {
+				cooldowns = append(cooldowns, api.AdminCooldown{
+					AccountID: account.ID, AccountLabel: account.Label, Channel: string(aistudio.ChannelPlayground), ModelID: model, Scope: key, Until: cooldown.Until, Reason: cooldown.Reason,
+				})
 				continue
 			}
 			modelID, build := strings.CutPrefix(key, string(aistudio.ChannelBuild)+":")

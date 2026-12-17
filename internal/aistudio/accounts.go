@@ -346,6 +346,8 @@ type Account struct {
 	modelAccessGeneration uint64
 	// planRecheckAfter 限制未收到额度回复（取消、网络错误等）时的重复检查，受 pool.mu 保护。
 	planRecheckAfter map[string]time.Time
+	// 同一账号、同一模型到期后只允许一个业务租约试用。
+	subscriptionProbes map[string]bool
 	// verifiedAt 是只推进了检查时间、尚未写回 runtime-state 的模型成功记录，按资格键索引，写回后删除已写入的项
 	verifiedAt map[string]time.Time
 	// verifiedGeneration 是 verifiedAt 记录时的模型资格目录版本
@@ -478,6 +480,8 @@ type AccountSelection struct {
 	PreferredAccountIDs []string
 	// PreferIdlePage 为 true 时偏好账户只在当前有空闲页面时优先生效，否则退回当前路由策略
 	PreferIdlePage bool
+	// PreferVerified 仅在明确的订阅拒绝后优先使用同模型成功过的候选账户。
+	PreferVerified bool
 	// PreferDrive 为 true 时大附件选号优先路由至未已知无 Drive 能力的账户，同时保持组内路由顺序且在全无可用 Drive 账户时自然回退
 	PreferDrive      bool
 	PlaygroundOnly   bool
@@ -647,6 +651,7 @@ func QuotaDayStart(now time.Time) time.Time {
 // 锁序：lease.operation -> account.storageMu -> fileBindMu -> account.runtimeMu -> mu
 // 跨进程 runtime.lock 始终在 account.runtimeMu 内且在 mu 之外获取
 type AccountPool struct {
+	subscriptionSwitches  atomic.Int64
 	mu                    sync.Mutex
 	accounts              []*Account
 	byID                  map[string]*Account
@@ -703,6 +708,7 @@ type AccountLease struct {
 	// ignoreQuotaCooldown 表示租约在全部账户冷却时取自套餐限额或每日限额冷却中的账户，这两种冷却不阻止它发送
 	ignoreQuotaCooldown bool
 	planRecheckModel    string
+	subscriptionProbe   string
 	// requestSize 是租约所服务请求的输入字节数
 	requestSize int64
 	// proofPending 表示生成租约还没有取完 proof，计入账户的 pendingProofs
@@ -1218,6 +1224,7 @@ func NewAccountPool(accounts []*Account, perAccountConcurrency int) *AccountPool
 		routingStrategy: "round-robin",
 		lastUsed:        make(map[string]map[channelUseKey]time.Time),
 	}
+	p.SetSubscriptionSwitches(appconfig.DefaultSubscriptionSwitches)
 	for _, account := range p.accounts {
 		if account.runtime.Cooldowns == nil {
 			account.runtime.Cooldowns = make(map[string]CooldownState)
@@ -1673,6 +1680,17 @@ func (p *AccountPool) refreshAndValidateLease(
 			return false, nil
 		}
 	}
+	// 刷新跨进程运行状态后，在同一临界区内再次校验并认领到期复查。
+	if key, until := account.subscription(selection.ModelID); key != "" && selection.ModelAccessScope == "" {
+		if until.After(time.Now()) || account.subscriptionProbes[key] {
+			return false, nil
+		}
+		if account.subscriptionProbes == nil {
+			account.subscriptionProbes = map[string]bool{}
+		}
+		account.subscriptionProbes[key] = true
+		lease.subscriptionProbe = key
+	}
 	return true, nil
 }
 
@@ -1892,6 +1910,9 @@ func (l *AccountLease) CoolingDown(modelID string) bool {
 	account := l.pool.byID[l.account.ID]
 	if account == nil {
 		return false
+	}
+	if _, until := account.subscription(modelID); until.After(time.Now()) {
+		return true
 	}
 	_, active := selectionCooldown(account, scope, AccountSelection{
 		IgnoreQuotaCooldown: l.ignoreQuotaCooldown, RequestSize: l.requestSize,
@@ -2707,6 +2728,7 @@ func (l *AccountLease) releaseLocked() {
 	l.afterRelease = nil
 	l.pool.mu.Lock()
 	l.finishProofLocked()
+	delete(l.account.subscriptionProbes, l.subscriptionProbe)
 	if l.exclusive {
 		l.account.exclusive = false
 	} else if l.account.active > 0 {
@@ -2743,9 +2765,20 @@ func (p *AccountPool) SetCatalog(accountID string, tier BenefitTier, models []Mo
 		persistedCatalogChanged := firstCatalog && runtimeState.CatalogFingerprint != fingerprint
 		if tierChanged || persistedCatalogChanged {
 			runtimeChanged = runtimeChanged || len(runtimeState.ModelAccess) > 0
-			clear(runtimeState.ModelAccess)
+			for key := range runtimeState.ModelAccess {
+				if _, subscription := SubscriptionScopeModel(key); subscription {
+					if tierChanged && runtimeState.CatalogFingerprint != "" {
+						runtimeState.ModelAccess[key] = ModelAccess{CheckedAt: time.Now().UTC()}
+					}
+					continue
+				}
+				delete(runtimeState.ModelAccess, key)
+			}
 		} else if !firstCatalog {
 			for modelID := range runtimeState.ModelAccess {
+				if _, subscription := SubscriptionScopeModel(modelID); subscription {
+					continue
+				}
 				catalogModelID := modelAccessCatalogModelID(account.Models, models, modelID)
 				if modelCatalogEntryChanged(account.Models, models, catalogModelID) && catalogChanged {
 					delete(runtimeState.ModelAccess, modelID)
@@ -2853,7 +2886,8 @@ func (p *AccountPool) MarkModelAccessVerifiedIfGeneration(
 	current := account.runtime.ModelAccess[canonicalModelID]
 	_, cooling := account.runtime.Cooldowns[canonicalModelID]
 	_, globalCooling := account.runtime.Cooldowns[globalCooldownKey]
-	if generation == account.modelAccessGeneration && current.State == ModelAccessVerified && !cooling && !globalCooling {
+	subKey := subscriptionKey(account, strings.TrimPrefix(modelID, "build:"))
+	if generation == account.modelAccessGeneration && current.State == ModelAccessVerified && !cooling && !globalCooling && account.runtime.ModelAccess[subKey].State != subscriptionDenied {
 		account.deferVerified(generation, canonicalModelID, checkedAt)
 		account.deferVerified(generation, globalCooldownKey, checkedAt)
 		p.mu.Unlock()
@@ -2868,6 +2902,10 @@ func (p *AccountPool) MarkModelAccessVerifiedIfGeneration(
 		canonicalModelID := canonicalAccountModelID(account, modelID)
 		current := runtimeState.ModelAccess[canonicalModelID]
 		runtimeChanged := false
+		if blocked := runtimeState.ModelAccess[subKey]; blocked.State == subscriptionDenied && !blocked.CheckedAt.After(checkedAt) {
+			runtimeState.ModelAccess[subKey] = ModelAccess{CheckedAt: checkedAt.UTC()}
+			runtimeChanged, changed = true, true
+		}
 		if !current.CheckedAt.After(checkedAt) {
 			if current.CheckedAt.Before(checkedAt) || current.State != ModelAccessVerified {
 				runtimeChanged = true
@@ -2875,7 +2913,7 @@ func (p *AccountPool) MarkModelAccessVerifiedIfGeneration(
 			if _, exists := runtimeState.Cooldowns[canonicalModelID]; exists {
 				runtimeChanged = true
 			}
-			changed = modelAccessState(account, canonicalModelID) != ModelAccessVerified
+			changed = changed || modelAccessState(account, canonicalModelID) != ModelAccessVerified
 			runtimeState.ModelAccess[canonicalModelID] = ModelAccess{
 				State: ModelAccessVerified, CheckedAt: checkedAt.UTC(),
 			}
@@ -3372,6 +3410,10 @@ func (p *AccountPool) clearCooldownIfGeneration(
 // ClearCooldown 清除账户在作用域上的冷却，作用域为全局 *、模型 ID 或 build:<模型 ID>
 func (p *AccountPool) ClearCooldown(accountID string, scope string) error {
 	_, err := p.updateRuntime(accountID, func(_ *Account, runtimeState *accountRuntimeState) (bool, func(*Account), error) {
+		if _, ok := SubscriptionScopeModel(scope); ok && runtimeState.ModelAccess[scope].State == subscriptionDenied {
+			runtimeState.ModelAccess[scope] = ModelAccess{CheckedAt: time.Now().UTC()}
+			return true, nil, nil
+		}
 		if _, exists := runtimeState.Cooldowns[scope]; !exists {
 			return false, nil, nil
 		}
@@ -3759,6 +3801,14 @@ func (p *AccountPool) status(filterID string, withCallable bool) []AccountStatus
 		if !account.LastUsed.IsZero() {
 			status.LastUsed = timePointer(account.LastUsed)
 		}
+		for key, access := range account.runtime.ModelAccess {
+			if _, ok := SubscriptionScopeModel(key); ok && access.State == subscriptionDenied {
+				if status.Cooldowns == nil {
+					status.Cooldowns = map[string]CooldownState{}
+				}
+				status.Cooldowns[key] = CooldownState{Until: access.CheckedAt.Add(SubscriptionDenialTTL), Reason: SubscriptionDenialReason}
+			}
+		}
 		statuses = append(statuses, status)
 	}
 	return statuses
@@ -3844,12 +3894,16 @@ func (p *AccountPool) classifyCandidatesLocked(
 	}
 	now := time.Now()
 	groups := AccountCandidateGroups{}
+	var exclusions subscriptionExclusions
 	for _, index := range indices {
 		account := p.accounts[index]
 		if !account.Config.Enabled || account.State != AccountReady {
 			continue
 		}
 		if modelID != "" && !p.accountSupportsAnyChannelLocked(account, selection) {
+			continue
+		}
+		if exclusions.block(account, modelID, now) {
 			continue
 		}
 		groups.Eligible = true
@@ -3885,7 +3939,13 @@ func (p *AccountPool) classifyCandidatesLocked(
 			groups.StandbyReady = append(groups.StandbyReady, account.ID)
 		}
 	}
-	return groups, nil
+	if selection.PreferVerified {
+		sort.SliceStable(groups.StandbyReady, func(i, j int) bool {
+			return p.byID[groups.StandbyReady[i]].recentModelSuccess(modelID, now) &&
+				!p.byID[groups.StandbyReady[j]].recentModelSuccess(modelID, now)
+		})
+	}
+	return groups, exclusions.err(modelID)
 }
 
 func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time, noQueue bool) (*AccountLease, time.Time, bool, error) {
@@ -3895,10 +3955,17 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 	}
 	waitable := false
 	var earliest time.Time
+	var exclusions subscriptionExclusions
 	candidates := p.channelCandidatesLocked(indices, selection)
 	if selection.IgnoreQuotaCooldown {
 		sort.SliceStable(candidates, func(left, right int) bool {
 			return p.quotaHeadroomLocked(candidates[left], selection, now) > p.quotaHeadroomLocked(candidates[right], selection, now)
+		})
+	}
+	if selection.PreferVerified {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return p.accounts[candidates[i].index].recentModelSuccess(selection.ModelID, now) &&
+				!p.accounts[candidates[j].index].recentModelSuccess(selection.ModelID, now)
 		})
 	}
 	if selection.PreferDrive {
@@ -3943,7 +4010,13 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			!account.canRecheckPlanLocked(selection.ModelID, now)) {
 			continue
 		}
+		if exclusions.block(account, selection.ModelID, now) {
+			continue
+		}
 		waitable = true
+		if len(account.subscriptionProbes) > 0 && account.subscriptionProbes[subscriptionKey(account, selection.ModelID)] {
+			continue
+		}
 		proofPending := selection.Method == "generateContent"
 		if noQueue && proofPending && account.pendingProofs > 0 {
 			continue
@@ -4013,7 +4086,7 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			decision: decision, proofPending: proofPending, planRecheckModel: planRecheckModel,
 		}, time.Time{}, true, nil
 	}
-	return nil, earliest, waitable, nil
+	return nil, earliest, waitable, exclusions.err(selection.ModelID)
 }
 
 // accountHasIdlePageLocked 非阻塞判断账户是否有空闲页面，无常驻 Worker 时按 active==0 判定；调用方须持有 pool.mu

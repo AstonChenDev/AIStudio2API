@@ -177,12 +177,15 @@ func RegionRejectionCooldown(err error) (QuotaCooldown, bool) {
 	return QuotaCooldown{Global: true, Kind: RegionRejectionKind, Reason: RegionRejectionKind + ": " + rpcError.Error(), Escalate: true}, true
 }
 
-// AccountRejectionCooldown 返回上游 403/code 7 拒绝且官网不跳转拒绝页时的递增冷却
-// 账户在该模型自上次成功后首次被拒仅记录不冷却，再次被拒按 planLimitBackoff 递增
+// AccountRejectionCooldown 区分明确的模型订阅拒绝与其他不跳转拒绝页的 403/code 7。
+// 普通权限错误首次仅记录，再次被拒按 planLimitBackoff 递增。
 func AccountRejectionCooldown(err error) (QuotaCooldown, bool) {
 	var rpcError *RPCError
 	if !errors.As(err, &rpcError) || rpcError.StatusCode != http.StatusForbidden || rpcError.Code != 7 || rpcError.accessDenial() != nil {
 		return QuotaCooldown{}, false
+	}
+	if SubscriptionDenied(err) {
+		return QuotaCooldown{Kind: SubscriptionDenialReason, Reason: SubscriptionDenialReason}, true
 	}
 	return QuotaCooldown{Kind: AccountRejectionKind, Reason: AccountRejectionKind + ": " + rpcError.StatusError(), Escalate: true}, true
 }

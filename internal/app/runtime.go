@@ -187,6 +187,7 @@ type trackedService struct {
 	store                *aistudio.AccountStore
 	requests             *requestRegistry
 	workers              *accountWorkerManager
+	readyWarmAccountIDs  func() []string
 	state                atomic.Int32
 	lifecycleMu          sync.Mutex
 	transitionDone       chan struct{}
@@ -279,7 +280,8 @@ func newTrackedService(
 	catalog := service.(modelCatalogService)
 	tracked := &trackedService{
 		lifecycle: lifecycle, service: service, catalog: catalog, pool: pool, requests: requests, workers: workers,
-		modelRetries: make(map[string]struct{}), catalogRoundWake: make(chan struct{}, 1), missingModelProbes: make(map[string]time.Time),
+		readyWarmAccountIDs: workers.ReadyWarmAccountIDs,
+		modelRetries:        make(map[string]struct{}), catalogRoundWake: make(chan struct{}, 1), missingModelProbes: make(map[string]time.Time),
 		publishStatus: func() {}, shortQuotaRefreshAt: make(map[string]time.Time),
 		shortQuotaRefreshInterval: defaultShortQuotaRefreshInterval,
 	}
@@ -401,6 +403,9 @@ func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 	})
 	mapping, _ := config.ParseModelMapping(cfg.ModelMapping)
 	service.SetRequestPolicy(mapping, cfg.MaxAccountSwitches)
+	if service.pool != nil {
+		service.pool.SetSubscriptionSwitches(cfg.SubscriptionSwitches)
+	}
 	switchInterval, _ := config.ParseAccountSwitchInterval(cfg.AccountSwitchInterval)
 	quotaLimit, quotaLimited, _ := config.ParseMaxQuotaSwitches(cfg.MaxQuotaSwitches)
 	service.SetSwitchPolicy(switchInterval, quotaLimit, quotaLimited)
@@ -926,25 +931,25 @@ func waitServiceTransition(done <-chan struct{}, timeout time.Duration, operatio
 	}
 }
 
-func (service *trackedService) markModelAccessVerifiedAsync(
-	accountID string,
-	accountLabel string,
-	modelID string,
-	accessGeneration uint64,
-	checkedAt time.Time,
-) {
-	go func() {
-		changed, err := service.pool.MarkModelAccessVerifiedIfGeneration(
-			accountID, modelID, accessGeneration, checkedAt,
-		)
+// markVerified 在复查租约归还前写回结果，普通请求沿用异步保存。
+func (service *trackedService) markVerified(lease *aistudio.AccountLease, modelID string) {
+	accountID, label := lease.Account().ID, lease.Account().Config.Label
+	scope, generation, checkedAt := lease.CooldownScope(modelID), lease.ModelAccessGeneration(), lease.CheckedAt()
+	save := func() {
+		changed, err := service.pool.MarkModelAccessVerifiedIfGeneration(accountID, scope, generation, checkedAt)
 		if err != nil {
-			service.requests.log(accountLabel, "ERROR", "模型资格保存失败", "model", modelID, "error", err)
+			service.requests.log(label, "ERROR", "模型资格保存失败", "model", modelID, "error", err)
 			return
 		}
 		if changed {
 			service.publishModelAccess()
 		}
-	}()
+	}
+	if lease.SubscriptionProbe() {
+		save()
+	} else {
+		go save()
+	}
 }
 
 // Stop 停止公开生成服务、取消在途请求并等待后台清理（超时上限 serviceTransitionShutdownTimeout）
@@ -2052,7 +2057,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 				continue
 			}
 		}
-		warm := service.workers.ReadyWarmAccountIDs()
+		warm := service.readyWarmAccountIDs()
 		active := service.workers.WarmAccountIDs()
 		groups, err := service.pool.ClassifyCandidates(ctx, selection, warm)
 		if err != nil {
@@ -2231,7 +2236,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			}
 			failedWorkers[accountID] = struct{}{}
 			promoteFailure = promoteErr
-			if !service.countSwitchFailure(failures, nil, promoteErr) {
+			if !service.countSwitchFailure(failures, nil, nil, promoteErr) {
 				return nil, promotionFailure(service.pool, scoped, promoteErr)
 			}
 			if waitErr := service.waitSwitchInterval(ctx, "", time.Now()); waitErr != nil {
@@ -2592,7 +2597,8 @@ type generateAttempt struct {
 	// failures 是请求已用掉的非额度换号次数，续写轮换号在此基础上计数
 	failures int
 	// quotaFailures 是请求已用掉的额度失败换号次数，续写轮换号在此基础上计数
-	quotaFailures int
+	quotaFailures        int
+	subscriptionFailures int
 	// interaction 是租约账户与通道对该模型的 Interaction 选路
 	interaction aistudio.InteractionRouting
 	// replyTool 表示本次尝试在租约账户与通道上实际是否启用回复工具
@@ -2629,7 +2635,8 @@ type generateRetry struct {
 	// failures 是本次请求中换号重试的非额度失败次数
 	failures int
 	// quotaFailures 是本次请求中因额度用尽换号重试的次数
-	quotaFailures int
+	quotaFailures        int
+	subscriptionFailures int
 	// lastSwitchFailureAt 是上次准备换号时的失败时刻，用于满足最短换号间隔
 	lastSwitchFailureAt time.Time
 }
@@ -2648,7 +2655,7 @@ type attemptOutcome struct {
 // generateWithRetry 执行跨账户重试、首事件备用请求（hedge）与终态事件转发
 // 通道选路与 Build 回退规则见 docs/build.md「目录与调度」
 // 状态机边界：
-//   - 换号上限：受 MAX_ACCOUNT_SWITCHES、MAX_QUOTA_SWITCHES、最短换号间隔与成片断连熔断（2 账户连续断连）约束
+//   - 换号上限：普通、订阅拒绝、额度分别计数，受最短换号间隔和成片断连熔断约束（明确订阅拒绝不等待换号间隔）
 //   - 同账户恢复：Worker 损坏、Build 参数拒绝、缺失内联附件或最后无号可换时的首次 403/Code 7 允许同账户重试
 func (service *trackedService) generateWithRetry(
 	clientCtx context.Context,
@@ -2739,6 +2746,9 @@ func (service *trackedService) generateWithRetry(
 					selection.AllowedAccountIDs = append(selection.AllowedAccountIDs, accountID)
 				}
 			}
+		}
+		if retry.subscriptionFailures > 0 && unbound && !assistant {
+			selection.PreferVerified = true
 		}
 		keepImages := service.pool.InteractionModel(modelID)
 		if !assistant && selection.Channel != aistudio.ChannelBuild &&
@@ -2852,7 +2862,7 @@ func (service *trackedService) generateWithRetry(
 		hasOtherAccounts := unbound && prefersDrive && attempt+1 < retry.maxAttempts &&
 			service.pool.HasOtherDriveEligibleAccount(requestCtx, selection, retry.attempted)
 		attemptCtx := aistudio.ContextWithInlineFallbackOtherAccounts(requestCtx, hasOtherAccounts)
-		primary := service.startAttempt(attemptCtx, request, resourceID, modelID, fallbackReason, lease, selection, false, retry.failures, retry.quotaFailures, fePolicy.firstEventTimeout)
+		primary := service.startAttempt(attemptCtx, request, resourceID, modelID, fallbackReason, lease, selection, false, retry.failures, retry.quotaFailures, retry.subscriptionFailures, fePolicy.firstEventTimeout)
 		var plan *hedgePlan
 		if !lease.PlanRecheck() && hedgeable && !primary.interaction.IsAgent() && !primary.replyTool && !hedged {
 			if delay, ok := service.hedgeDelay(modelID, string(lease.Channel())); ok {
@@ -2861,7 +2871,7 @@ func (service *trackedService) generateWithRetry(
 				plan.start = func(hedgeLease *aistudio.AccountLease, hedgeSelection aistudio.AccountSelection) *generateAttempt {
 					hedged = true
 					retry.attempted[hedgeLease.Account().ID] = struct{}{}
-					return service.startAttempt(requestCtx, request, resourceID, modelID, fallbackReason, hedgeLease, hedgeSelection, true, retry.failures, retry.quotaFailures, fePolicy.firstEventTimeout)
+					return service.startAttempt(requestCtx, request, resourceID, modelID, fallbackReason, hedgeLease, hedgeSelection, true, retry.failures, retry.quotaFailures, retry.subscriptionFailures, fePolicy.firstEventTimeout)
 				}
 			}
 		}
@@ -2929,7 +2939,7 @@ func (service *trackedService) generateWithRetry(
 			break
 		}
 		err = last.err
-		if lease.PlanRecheck() || !last.retryable {
+		if !last.retryable || lease.PlanRecheck() && !aistudio.SubscriptionDenied(err) {
 			break
 		}
 		if len(broken) == 2 {
@@ -2955,7 +2965,7 @@ func (service *trackedService) generateWithRetry(
 			service.requests.logRequestProgress(request.ID, last.accountLabel, "WARN", "WAA Worker 重建，重放当前请求", attemptFields(modelID, err)...)
 			continue
 		}
-		if !last.sameAccount {
+		if !last.sameAccount && !aistudio.SubscriptionDenied(err) {
 			retry.lastSwitchFailureAt = last.failedAt
 		}
 		service.requests.logRequestProgress(request.ID, last.accountLabel, "WARN", "账号切换", attemptFields(modelID, err)...)
@@ -3006,7 +3016,7 @@ func (service *trackedService) accountLabel(accountID string) string {
 	return accountID
 }
 
-// startAttempt 在租约账户上准备并发送请求，后台等待首事件，结束时关闭 done；failures 与 quotaFailures 是发起这次尝试前请求已用掉的换号次数
+// startAttempt 在租约账户上准备并发送请求，带入已用换号次数，后台等待首事件，结束时关闭 done。
 func (service *trackedService) startAttempt(
 	requestCtx context.Context,
 	request aistudio.GenerateRequest,
@@ -3018,6 +3028,7 @@ func (service *trackedService) startAttempt(
 	hedge bool,
 	failures int,
 	quotaFailures int,
+	subscriptionFailures int,
 	firstEventTimeout time.Duration,
 ) *generateAttempt {
 	unbound := strings.TrimSpace(request.AccountID) == "" && resourceID == ""
@@ -3027,7 +3038,7 @@ func (service *trackedService) startAttempt(
 	attempt := &generateAttempt{
 		lease: lease, selection: selection, hedge: hedge, unbound: unbound, accountLabel: lease.Account().Config.Label,
 		proxy: service.proxies.Binding(request.AccountID), workerGeneration: service.workers.WorkerGeneration(request.AccountID),
-		startedAt: time.Now(), activity: &upstreamActivity{}, done: make(chan struct{}), failures: failures, quotaFailures: quotaFailures,
+		startedAt: time.Now(), activity: &upstreamActivity{}, done: make(chan struct{}), failures: failures, quotaFailures: quotaFailures, subscriptionFailures: subscriptionFailures,
 		interaction: interaction, replyTool: replyTool,
 	}
 	attempt.serving.Store(lease)
@@ -3249,11 +3260,13 @@ func (service *trackedService) continuationAccount(ctx context.Context, requestI
 	if releaseErr := current.Release(); releaseErr != nil {
 		return nil, releaseErr
 	}
-	if !service.countSwitchFailure(&attempt.failures, &attempt.quotaFailures, err) {
+	if !service.countSwitchFailure(&attempt.failures, &attempt.quotaFailures, &attempt.subscriptionFailures, err) {
 		return nil, aistudio.ErrNoEligibleAccount
 	}
-	if waitErr := service.waitSwitchInterval(ctx, requestID, time.Now()); waitErr != nil {
-		return nil, waitErr
+	if !aistudio.SubscriptionDenied(err) {
+		if waitErr := service.waitSwitchInterval(ctx, requestID, time.Now()); waitErr != nil {
+			return nil, waitErr
+		}
 	}
 	selection := aistudio.AccountSelection{ModelID: modelID, Method: "generateContent", PlaygroundOnly: true, AllowedAccountIDs: []string{}}
 	for _, accountID := range service.pool.EnabledAccounts() {
@@ -3277,6 +3290,14 @@ func (service *trackedService) continuationAccount(ctx context.Context, requestI
 
 // markQuotaCooldown 以收到失败的时刻按额度失败冷却租约账户在该模型或全局范围上的调度，冷却改变时记入请求日志，返回该范围生效的恢复时刻
 func (service *trackedService) markQuotaCooldown(requestID, modelID string, lease *aistudio.AccountLease, cooldown aistudio.QuotaCooldown) (time.Time, error) {
+	if cooldown.Kind == aistudio.SubscriptionDenialReason {
+		until, err := lease.MarkSubscriptionDenied(modelID, time.Now())
+		if err == nil && !until.IsZero() {
+			service.requests.logRequestProgress(requestID, lease.Account().Config.Label, "WARN", "订阅不包含目标模型", "model", modelID, "until", until.Local().Format(time.RFC3339))
+			service.publishModelAccess()
+		}
+		return until, err
+	}
 	scope := lease.CooldownScope(modelID)
 	scopeLabel := scope
 	if cooldown.Global {
@@ -3473,7 +3494,7 @@ func (service *trackedService) settleAttempt(
 			err = errors.Join(err, stateErr)
 			retryable = false
 		case !until.After(time.Now()):
-			if !retry.rejectionRetried && retry.rejectedAccountID == "" {
+			if !aistudio.SubscriptionDenied(err) && !retry.rejectionRetried && retry.rejectedAccountID == "" {
 				retry.rejectedAccountID, retry.rejectedAccountLabel = accountID, accountLabel
 			}
 		case retry.rejectionUntil.IsZero() || until.Before(retry.rejectionUntil):
@@ -3535,7 +3556,7 @@ func (service *trackedService) settleAttempt(
 		}
 	}
 	if retryable && !buildRejected && !missingInlineMedia && !recoverWorker && !sameAccountChannel {
-		retryable = service.countSwitchFailure(&retry.failures, &retry.quotaFailures, err)
+		retryable = service.countSwitchFailure(&retry.failures, &retry.quotaFailures, &retry.subscriptionFailures, err)
 	}
 	return attemptOutcome{
 		err: err, retryable: retryable, recoverWorker: recoverWorker,
@@ -3545,8 +3566,12 @@ func (service *trackedService) settleAttempt(
 }
 
 // countSwitchFailure 判断 err 引起的换号是否仍在上限内并递增对应计数
-// 登录失效与发送前冷却不计数；额度失败按 MAX_QUOTA_SWITCHES（默认不限），其余按 MAX_ACCOUNT_SWITCHES
-func (service *trackedService) countSwitchFailure(failures *int, quotaFailures *int, err error) bool {
+// 登录失效与发送前冷却不计数，明确的订阅拒绝、额度失败和普通错误各用独立预算。
+func (service *trackedService) countSwitchFailure(failures, quotaFailures, subscriptionFailures *int, err error) bool {
+	if subscriptionFailures != nil && aistudio.SubscriptionDenied(err) {
+		*subscriptionFailures++
+		return *subscriptionFailures <= service.pool.SubscriptionSwitches()
+	}
 	if aistudio.DefinitiveAuthenticationFailure(err) || errors.Is(err, aistudio.ErrAccountCoolingDown) {
 		return true
 	}
@@ -3626,7 +3651,7 @@ func firstGenerateEvent(ctx context.Context, source <-chan aistudio.Event, onWai
 	}
 }
 
-// collectGenerateEvents 收齐非流式请求首事件后的全部事件并转为重放通道，上游流中断时排空并返回该错误
+// collectGenerateEvents 收齐非流式响应。流中断或明确订阅拒绝时丢弃尚未交付的片段，交由外层处理换号。
 // 每收到事件回调 onEvent；耗时达 streamStallThreshold 后每隔 waitReportInterval 回调 onWait
 func collectGenerateEvents(ctx context.Context, source <-chan aistudio.Event, onEvent func(time.Time), onWait func(time.Duration, []aistudio.Event)) (<-chan aistudio.Event, error) {
 	return collectGenerateEventsTracked(ctx, source, nil, onEvent, onWait)
@@ -3649,7 +3674,7 @@ func collectGenerateEventsTracked(ctx context.Context, source <-chan aistudio.Ev
 				return replay, nil
 			}
 			var interrupted *aistudio.StreamInterruptedError
-			if event.Kind == aistudio.EventError && errors.As(event.Err, &interrupted) {
+			if event.Kind == aistudio.EventError && (errors.As(event.Err, &interrupted) || aistudio.SubscriptionDenied(event.Err)) {
 				for range source {
 				}
 				return nil, event.Err
@@ -4103,10 +4128,7 @@ func (service *trackedService) forwardEvents(
 		}
 		if !verified && event.Kind == aistudio.EventFinish {
 			verified = true
-			lease := serving.Load()
-			service.markModelAccessVerifiedAsync(
-				lease.Account().ID, lease.Account().Config.Label, lease.CooldownScope(requestedModelID), lease.ModelAccessGeneration(), lease.CheckedAt(),
-			)
+			service.markVerified(serving.Load(), requestedModelID)
 		}
 	}
 }

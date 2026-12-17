@@ -700,7 +700,8 @@ cp .env.example .env
 | `DISABLE_REQUEST_QUEUE` | `false` | 禁用排队。常规选号没有空位时，Playground 生成可再尝试一个已过退避期的同模型套餐受限账号。没有合格空位时立即返回 HTTP 503 |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` 按最久未用在可用账户间轮询（不因附件固定账户）；`fill-first` 按顺序优先复用 |
 | `ACCOUNT_ORDER` | 空 | `fill-first` 依次使用的账户，逗号分隔，未列出的账户排在后面并按 ID 排序；也可在设置页调整 |
-| `MAX_ACCOUNT_SWITCHES` | `3` | 上游返回 403、5xx 等非额度错误时一个请求最多换几次账户重试，`0` 为不换号 |
+| `MAX_ACCOUNT_SWITCHES` | `3` | 普通上游错误的换号上限，`0` 为不换号 |
+| `MAX_SUBSCRIPTION_SWITCHES` | `20` | 订阅不包含目标模型时，单个请求最多换号 20 次。`0` 仅关闭此类换号 |
 | `ACCOUNT_SWITCH_INTERVAL` | `off` | 同一请求内前一个账户失败后，下一个账户向 Google 发出请求前从上次失败起等待的最短秒数；`off` 为不等待，正整数为秒数 |
 | `MAX_QUOTA_SWITCHES` | `off` | 同一请求内因额度用尽（429）切换账户的次数上限；`off` 为不限制，依次尝试全部账户，`0` 为不换号，正整数为最多换号次数，超出后返回最后一次 429 |
 | `UPSTREAM_CHANNELS` | `playground` | 生成请求使用的上游通道，`playground`、`build` 逗号分隔；`build` 为旧通道，上游已停用其生成 |
@@ -741,7 +742,8 @@ cp .env.example .env
 
 - `PREVIEW_LISTEN_ADDR`：无法监听时改用同一主机上的空闲端口；页面以当前访问的主机名加实际端口打开预览
 - `AUTO_START`：网络等原因启动失败时按 5 秒起、翻倍至 5 分钟的间隔重试，手动启动或停止后不再重试
-- `MAX_ACCOUNT_SWITCHES`：登录失效与额度用尽不计入；额度用尽的换号次数由 `MAX_QUOTA_SWITCHES` 单独控制（默认不限）
+- `MAX_ACCOUNT_SWITCHES` 不计登录失效、订阅拒绝和额度用尽。额度用尽由 `MAX_QUOTA_SWITCHES` 单独控制（默认不限）。
+- 上游返回 HTTP 403、协议码 7 并明确说明订阅不包含该模型时，服务立即将该账户从此模型的候选中排除 24 小时。其他模型照常调度。服务启动时合并最近 24 小时的账本记录。到期后用下一次符合条件的业务请求复查，无额外生图。可以在管理页的冷却列表提前解除。
 - `ACCOUNT_SWITCH_INTERVAL`：切往冷备账户时先等满间隔再启动 Worker，就绪后直接发送，不重复等待；等待期间客户端断开即结束
 - `NONSTREAM_KEEPALIVE`：返回 200 后每 10 秒写出一个换行直到写出 JSON 正文，经 Cloudflare 等反向代理时连接不会因长时间无数据断开；此后才出现的错误以协议错误正文返回
 - `STRIP_THOUGHT_SIGNATURES`：函数调用带 `skip_thought_signature_validator`；之前各轮的思考内容不随签名发给模型，长对话的输入 token 较少

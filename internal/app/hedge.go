@@ -167,7 +167,7 @@ func (service *trackedService) tryHedgeLease(ctx context.Context, selections []a
 		if selection.AccountID == "" && len(selection.AllowedAccountIDs) == 0 {
 			continue
 		}
-		groups, err := service.pool.ClassifyCandidates(ctx, selection, service.workers.ReadyWarmAccountIDs())
+		groups, err := service.pool.ClassifyCandidates(ctx, selection, service.readyWarmAccountIDs())
 		if err != nil {
 			continue
 		}

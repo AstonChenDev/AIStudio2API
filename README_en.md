@@ -700,7 +700,8 @@ Process environment variables override the same keys in `.env`, and those settin
 | `DISABLE_REQUEST_QUEUE` | `false` | Disable queuing. If regular slots are busy or unavailable, Playground generation may try one idle account with a model-specific plan limit after backoff. Return HTTP 503 immediately if no eligible slot is free. |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` rotates across available accounts by least-recently-used (attachments do not pin an account); `fill-first` reuses accounts in order |
 | `ACCOUNT_ORDER` | empty | Accounts `fill-first` uses in order, comma-separated; unlisted accounts follow in ID order. Also adjustable on the Settings page |
-| `MAX_ACCOUNT_SWITCHES` | `3` | How many times a request moves to another account after a non-quota upstream error such as 403 or 5xx; `0` disables switching |
+| `MAX_ACCOUNT_SWITCHES` | `3` | Account switches for ordinary upstream errors such as 5xx. Set to `0` to disable these switches. |
+| `MAX_SUBSCRIPTION_SWITCHES` | `20` | Separate switch limit when the subscription explicitly excludes a model. Set to `0` to disable switching on this error. |
 | `ACCOUNT_SWITCH_INTERVAL` | `off` | Minimum wait in seconds from a failed account attempt before the next account sends any request to Google; `off` disables waiting |
 | `MAX_QUOTA_SWITCHES` | `off` | Maximum account switches for quota exhaustion (429) within one request; `off` tries all remaining accounts, `0` disables quota switching, and a positive integer returns the last 429 once exceeded |
 | `UPSTREAM_CHANNELS` | `playground` | Upstream channels for generation requests, `playground` and `build` comma separated; `build` is the legacy channel whose generation upstream has disabled |
@@ -741,7 +742,8 @@ Notes:
 
 - `PREVIEW_LISTEN_ADDR`: when it cannot be bound, a free port on the same host is used; the page opens previews at the current host name with the port in use
 - `AUTO_START`: if startup fails for reasons such as the network, it retries at intervals starting at 5 seconds and doubling up to 5 minutes, until the service is started or stopped manually
-- `MAX_ACCOUNT_SWITCHES`: expired sessions and quota errors do not count; quota-exhaustion switches are controlled separately by `MAX_QUOTA_SWITCHES` (unlimited by default)
+- Expired sessions, quota errors and explicit model subscription denials do not count toward `MAX_ACCOUNT_SWITCHES`. Quota errors use `MAX_QUOTA_SWITCHES` (unlimited by default).
+- When the upstream returns HTTP 403, code 7 and a message that the subscription excludes the model, the first denial removes that account from selection for that model for 24 hours. Other models remain available. Startup uses the last 24 hours of request history. The next eligible request after expiry checks access without a background generation. Administrators can clear the exclusion early in the cooldown list.
 - `ACCOUNT_SWITCH_INTERVAL`: when moving to a standby account, waits for the interval before starting the worker and sends immediately once ready without waiting again; stops immediately if the client disconnects
 - `NONSTREAM_KEEPALIVE`: after returning 200, a newline is written every 10 seconds until the JSON body, so reverse proxies such as Cloudflare keep the connection open; errors after that point come back as the protocol error body
 - `STRIP_THOUGHT_SIGNATURES`: function calls are sent with `skip_thought_signature_validator`; earlier turns' thinking is not passed to the model with the signatures, so long conversations use fewer input tokens
