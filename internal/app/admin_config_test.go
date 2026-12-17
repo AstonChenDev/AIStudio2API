@@ -28,6 +28,7 @@ func TestAdminConfig(t *testing.T) {
 	cfg.AdminAuthEnabled = true
 	cfg.AdminUsername = "operator"
 	cfg.AdminPassword = "test-password"
+	cfg.ImageCOS = config.ImageCOS{Bucket: "fixture-1234567890", Region: "ap-guangzhou", SecretID: "fixture-cos-id", SecretKey: "fixture-cos-secret"}
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +48,9 @@ func TestAdminConfig(t *testing.T) {
 	if strings.Contains(string(raw), "test-password") || !value.AdminPasswordSet || !value.BuildNativeNonstream {
 		t.Fatalf("config=%s", raw)
 	}
+	if strings.Contains(string(raw), "fixture-cos-") {
+		t.Fatal("COS credentials included in admin response")
+	}
 	if value.AccountSwitchInterval != config.AccountSwitchIntervalOff || value.MaxQuotaSwitches != config.MaxQuotaSwitchesOff {
 		t.Fatalf("default switch policy = interval:%q quota:%q", value.AccountSwitchInterval, value.MaxQuotaSwitches)
 	}
@@ -61,6 +65,9 @@ func TestAdminConfig(t *testing.T) {
 	saved, err := config.Load(path)
 	if err != nil || saved.AdminPassword != cfg.AdminPassword {
 		t.Fatalf("password changed: %v", err)
+	}
+	if saved.ImageCOS != cfg.ImageCOS {
+		t.Fatal("admin changes must preserve server-side image storage settings")
 	}
 	if !saved.AutoStart || !saved.DisableRequestQueue || saved.AccountSwitchInterval != "5" || saved.MaxQuotaSwitches != "1" {
 		t.Fatalf("saved fields mismatch: auto_start=%v disable_request_queue=%v interval=%q quota=%q", saved.AutoStart, saved.DisableRequestQueue, saved.AccountSwitchInterval, saved.MaxQuotaSwitches)

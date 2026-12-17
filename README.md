@@ -518,6 +518,8 @@ curl http://127.0.0.1:2048/v1beta/models/gemini-2.5-flash-preview-tts:generateCo
 
 ### 图片生成 (Nano Banana)
 
+需要可下载的 HTTPS 链接时，在 Gemini `generateContent`、`streamGenerateContent` 或 OpenAI `/v1/images/generations` 的 JSON 顶层传 `"response_format": "url"`。改图使用 `/v1/images/edits` 的同名 multipart 字段。省略时保留原有响应方式。开启前请配置[腾讯云 COS 图片交付](docs/protocol.md#cos-image-urls)。
+
 ```bash
 curl http://127.0.0.1:2048/v1/images/generations \
   -H "Authorization: Bearer 123" \
@@ -730,6 +732,8 @@ cp .env.example .env
 | `CAMOUFOX_BROWSER_MODE` | `isolated` | 仅 `WAA_BACKEND=camoufox` 时生效：`isolated` 每个账户一个浏览器（默认）；`shared` 多个账户共用一个浏览器（3 个以上账户内存与启动更省，多个请求同时进行时响应更慢）；有头模式开启时按 `isolated` 运行 |
 | `MEDIA_OUTPUT` | `inline` | Chat Completions 与 Messages 正文中生成图片与音频的引用方式，`inline` 或 `url` |
 | `MEDIA_BASE_URL` | 空 | 媒体 URL 使用的服务地址，例如 `https://ai.example.com`；留空时使用每个请求访问的地址，经反向代理时跟随 `X-Forwarded-Proto` |
+| `IMAGE_COS_BUCKET`、`IMAGE_COS_REGION` | 空 | 指定图片私有桶完整名称（含 APPID）和地域，重启进程生效 |
+| `IMAGE_COS_SECRET_ID`、`IMAGE_COS_SECRET_KEY` | 空 | 图片专用 COS 子用户凭据，建议用进程环境变量注入，仅需目标桶 `images/*` 的上传和读取权限 |
 
 补充说明：
 

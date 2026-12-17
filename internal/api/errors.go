@@ -183,7 +183,7 @@ func statusFromError(err error) int {
 		return http.StatusGatewayTimeout
 	}
 	var notReady *aistudio.AccountsNotReadyError
-	if errors.As(err, &notReady) {
+	if errors.As(err, &notReady) || errors.Is(err, errImageURLUnavailable) {
 		return http.StatusServiceUnavailable
 	}
 	if errors.Is(err, aistudio.ErrNoEligibleAccount) || errors.Is(err, aistudio.ErrInvalidArgument) {

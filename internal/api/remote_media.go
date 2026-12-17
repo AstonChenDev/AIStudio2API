@@ -96,6 +96,13 @@ func inlineRemoteMedia(ctx context.Context, contents []aistudio.Content) error {
 		group.Go(func() error {
 			var err error
 			if blobs[i], err = downloadRemoteMedia(groupCtx, url, declared); err != nil {
+				// http.Client 的错误也可能包含完整 URL，不能仅裁掉外层的查询串。
+				if containsCOSSignature(url) {
+					if groupCtx.Err() != nil {
+						return groupCtx.Err()
+					}
+					return errors.New("could not download signed COS media")
+				}
 				return fmt.Errorf("Error while downloading %s: %w", url, err)
 			}
 			return nil

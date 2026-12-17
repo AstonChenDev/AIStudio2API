@@ -87,6 +87,11 @@ func (s *server) writeOpenAIImages(w http.ResponseWriter, r *http.Request, reque
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("n must be between 1 and %d", maxImageCount))
 		return
 	}
+	responseFormat, err := s.imageResponseFormat(request.ResponseFormat)
+	if err != nil {
+		writeOpenAIRequestError(w, err)
+		return
+	}
 	models, err := s.service.Models(r.Context())
 	if err != nil {
 		if shouldWriteRequestError(r, err) {
@@ -169,19 +174,26 @@ func (s *server) writeOpenAIImages(w http.ResponseWriter, r *http.Request, reque
 	background := "opaque"
 	for _, result := range results {
 		images := 0
-		appendImageItem := func(media aistudio.Blob, itemSize image.Point, bg string) {
+		appendImageItem := func(media aistudio.Blob, itemSize image.Point, bg string) bool {
 			size, background = itemSize, bg
 			quality = openAIImageQuality(request.Quality, imageConfig, size)
-			var encoded string
-			if raw := media.RawBase64(); raw != nil {
-				encoded = string(raw)
-			} else {
-				encoded = base64simd.EncodeToString(media.Bytes())
-			}
 			item := map[string]any{}
+			if responseFormat == "url" {
+				link, err := s.uploadImage(r.Context(), &media)
+				if err != nil {
+					if shouldWriteRequestError(r, err) && !streamed(err) {
+						writeOpenAIRequestError(w, err)
+					}
+					return false
+				}
+				item["url"] = link
+			} else if raw := media.RawBase64(); raw != nil {
+				item["b64_json"] = string(raw)
+			} else {
+				item["b64_json"] = base64simd.EncodeToString(media.Bytes())
+			}
 			if request.Stream {
 				item["type"] = event + ".completed"
-				item["b64_json"] = encoded
 				item["created_at"] = created
 				item["output_format"] = openAIImageFormatName(format)
 				item["size"], item["quality"], item["background"] = fmt.Sprintf("%dx%d", size.X, size.Y), quality, background
@@ -189,16 +201,13 @@ func (s *server) writeOpenAIImages(w http.ResponseWriter, r *http.Request, reque
 				if identifier := cmp.Or(request.SafetyIdentifier, request.User); identifier != "" {
 					item["safety_identifier"] = identifier
 				}
-			} else if request.ResponseFormat == "url" {
-				item["url"] = "data:" + media.MIME + ";base64," + encoded
-			} else {
-				item["b64_json"] = encoded
 			}
 			if result.text.Len() > 0 {
 				item["revised_prompt"] = result.text.String()
 			}
 			data = append(data, item)
 			images++
+			return true
 		}
 		if format == "image/gif" {
 			var frames []aistudio.Blob
@@ -218,7 +227,9 @@ func (s *server) writeOpenAIImages(w http.ResponseWriter, r *http.Request, reque
 					}
 					return
 				}
-				appendImageItem(anim, itemSize, openAIImageBackground(frames[0].MIME, format))
+				if !appendImageItem(anim, itemSize, openAIImageBackground(frames[0].MIME, format)) {
+					return
+				}
 			}
 		} else {
 			hasSVG := format == "image/svg+xml" && slices.ContainsFunc(result.media, func(item aistudio.Blob) bool {
@@ -248,7 +259,9 @@ func (s *server) writeOpenAIImages(w http.ResponseWriter, r *http.Request, reque
 						return
 					}
 				}
-				appendImageItem(media, itemSize, bg)
+				if !appendImageItem(media, itemSize, bg) {
+					return
+				}
 			}
 		}
 		if images == 0 {

@@ -23,6 +23,8 @@ import (
 )
 
 type geminiRequest struct {
+	// 顶层 response_format 经 geminiCamelKeys 规范化，独立于 generationConfig.responseFormat。
+	ResponseFormat    string                 `json:"responseFormat"`
 	Contents          []geminiContent        `json:"contents"`
 	SystemInstruction *geminiContent         `json:"systemInstruction"`
 	GenerationConfig  geminiGenerationConfig `json:"generationConfig"`
@@ -503,6 +505,19 @@ func (s *server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 	if method == "countTokens" && request.GenerateContentRequest != nil {
 		request = *request.GenerateContentRequest
 	}
+	delivery := request.GenerationConfig.delivery()
+	if method == "generateContent" || method == "streamGenerateContent" {
+		format, err := s.imageResponseFormat(request.ResponseFormat)
+		if err != nil {
+			writeGeminiRequestError(w, err)
+			return
+		}
+		if format != "" {
+			// 显式指定图片交付时覆盖 Files API 的 URI 设置，不改变音频交付方式。
+			delivery.image = false
+			delivery.imageURL = format == "url"
+		}
+	}
 	imageFormat, err := request.GenerationConfig.imageFormat()
 	if err != nil {
 		writeGeminiError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
@@ -546,7 +561,7 @@ func (s *server) handleGeminiAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.handleGeminiGenerate(w, r, generateRequest, method == "streamGenerateContent", request.GenerationConfig.candidates(), geminiOutputOptions{
-		cache: cache, audio: audio, image: imageFormat, delivery: request.GenerationConfig.delivery(),
+		cache: cache, audio: audio, image: imageFormat, delivery: delivery,
 	})
 }
 
@@ -1021,6 +1036,7 @@ func (config geminiGenerationConfig) audioFormat() (*outputAudioFormat, error) {
 // geminiDelivery 记录 responseFormat 中以文件 URI 交付的输出媒体
 type geminiDelivery struct {
 	image, audio bool
+	imageURL     bool
 }
 
 func (config geminiGenerationConfig) delivery() geminiDelivery {
@@ -1111,9 +1127,26 @@ type geminiOutputOptions struct {
 	delivery geminiDelivery
 }
 
-// deliverMedia 把以文件 URI 交付的输出媒体上传为文件，事件改为指向该文件的 fileData
+// deliverMedia 处理流式与非流式的媒体交付，COS 和 Files API 共用 fileData 响应结构。
 func (s *server) deliverMedia(ctx context.Context, delivery geminiDelivery, event aistudio.Event) (aistudio.Event, error) {
 	media := event.InlineData
+	if delivery.imageURL && event.ExternalMedia != nil && strings.HasPrefix(event.ExternalMedia.MIME, "image/") {
+		// 禁止把未上传到本服务 COS 的上游地址误当作签名链接返回。
+		return event, errors.New("image URL delivery requires image bytes from the upstream model")
+	}
+	if delivery.imageURL && media != nil && strings.HasPrefix(media.MIME, "image/") {
+		// 思考草图不上传，也不把它们作为 Base64 发送；保留签名用于多轮对话。
+		event.InlineData = nil
+		if event.Kind == aistudio.EventReasoning || event.Thought {
+			return event, nil
+		}
+		link, err := s.uploadImage(ctx, media)
+		if err != nil {
+			return event, err
+		}
+		event.ExternalMedia = &aistudio.ExternalMedia{MIME: media.MIME, URL: link}
+		return event, nil
+	}
 	if event.Kind != aistudio.EventMedia || media == nil || !delivery.uri(media.MIME) {
 		return event, nil
 	}
@@ -2273,6 +2306,9 @@ func (s *server) streamGemini(w http.ResponseWriter, r *http.Request, request ai
 			event, err := s.deliverMedia(candidates.ctx, output.delivery, event)
 			if err != nil {
 				return err
+			}
+			if !event.HasContent() {
+				return nil
 			}
 			if !event.FinishFrame &&
 				event.Part.FunctionCall == nil && event.Part.ToolCall == nil && event.Part.ToolResponse == nil &&

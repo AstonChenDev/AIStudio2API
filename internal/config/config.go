@@ -74,6 +74,10 @@ var configFields = []configField{
 	textField("CAMOUFOX_BROWSER_MODE", func(c *Config) *string { return &c.CamoufoxBrowserMode }, lowerTrim),
 	textField("MEDIA_OUTPUT", func(c *Config) *string { return &c.MediaOutput }, lowerTrim),
 	textField("MEDIA_BASE_URL", func(c *Config) *string { return &c.MediaBaseURL }, strings.TrimSpace),
+	textField("IMAGE_COS_BUCKET", func(c *Config) *string { return &c.ImageCOS.Bucket }, strings.TrimSpace),
+	textField("IMAGE_COS_REGION", func(c *Config) *string { return &c.ImageCOS.Region }, strings.TrimSpace),
+	textField("IMAGE_COS_SECRET_ID", func(c *Config) *string { return &c.ImageCOS.SecretID }, strings.TrimSpace),
+	textField("IMAGE_COS_SECRET_KEY", func(c *Config) *string { return &c.ImageCOS.SecretKey }, strings.TrimSpace),
 	boolField("AUTO_START", func(c *Config) *bool { return &c.AutoStart }),
 	boolField("HIDE_DOCK_ICON", func(c *Config) *bool { return &c.HideDockIcon }),
 	boolField("REQUEST_BODY_LOG", func(c *Config) *bool { return &c.RequestBodyLog }),
@@ -230,6 +234,8 @@ type Config struct {
 	CamoufoxBrowserMode    string
 	MediaOutput            string
 	MediaBaseURL           string
+	// ImageCOS 仅在启动 HTTP 服务时载入，不通过管理端读写。
+	ImageCOS ImageCOS `json:"-"`
 	// Invalid 是加载时取值无效、改用默认值的配置项
 	Invalid []InvalidValue
 	// Environment 是取自进程环境变量、覆盖 .env 的配置键
@@ -303,7 +309,13 @@ type InvalidValue struct {
 }
 
 // secretKeys 是取值可能含凭据的配置键，无效时不记录原值
-var secretKeys = []string{"PROXY", "PROXY_API_KEY", "API_KEY_ACCOUNTS", "ADMIN_PASSWORD"}
+var secretKeys = []string{"PROXY", "PROXY_API_KEY", "API_KEY_ACCOUNTS", "ADMIN_PASSWORD", "IMAGE_COS_SECRET_ID", "IMAGE_COS_SECRET_KEY"}
+
+// ImageCOS 是图片 URL 交付使用的私有 COS 桶及专用凭据。
+type ImageCOS struct {
+	Bucket, Region      string
+	SecretID, SecretKey string `json:"-"`
+}
 
 func invalidValue(key, value string, err error) InvalidValue {
 	if slices.Contains(secretKeys, key) {

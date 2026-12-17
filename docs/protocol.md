@@ -2351,7 +2351,7 @@ Gemini `GET /v1beta/models` 返回 `{"models":[...]}`，单模型路由直接返
 | `/v1/files` | multipart `file`、可选 `purpose` | OpenAI file object |
 | `/v1/messages` | `model` | Anthropic message 或 message 事件 |
 | `:generateContent` / `:streamGenerateContent` | 路径中的模型 | Gemini candidates、usage 与 grounding metadata |
-| `/v1/images/generations` | `prompt` | `b64_json` 或 data URL |
+| `/v1/images/generations` | `prompt` | `b64_json` 或 COS 预签名 HTTPS 链接 |
 | `/v1/audio/speech` | `model`、`input` | MP3、Opus、AAC、FLAC、WAV 或 PCM body |
 | `/v1/audio/transcriptions` | multipart `file` | 文本或转录 JSON |
 | `/v1/videos` | `prompt` 或 `input_reference` | 长任务对象，随后轮询并下载内容 |
@@ -3278,6 +3278,34 @@ Content 字段为 `role` 与 `parts`。Part oneof：
 | `image.mimeType` | `IMAGE_JPEG`、`IMAGE_PNG`（也接受 `image/jpeg`、`image/png`） | Interaction 路径写入 `ImageResponseFormat` field 1，非原生格式或走 `GenerateContent` 通道时在流式与非流式响应层转码，其他取值返回 `400 INVALID_ARGUMENT` |
 | `audio` | 见下文 | 决定输出音频的编码 |
 
+<a id="cos-image-urls"></a>
+
+#### 腾讯云 COS 图片交付
+
+在服务端配置 `IMAGE_COS_BUCKET`（含 APPID 的完整私有桶名）、`IMAGE_COS_REGION`（如 `ap-guangzhou`）、`IMAGE_COS_SECRET_ID` 与 `IMAGE_COS_SECRET_KEY`，重启进程生效。只需专用桶 `images/*` 下对象的 `cos:PutObject`、`cos:GetObject` 权限。建议从环境变量注入凭据，管理页面不提供凭据的查看和修改。
+
+| 入口 | 请求参数 | 非流式取值 | 流式取值 |
+| --- | --- | --- | --- |
+| Gemini `generateContent` / `streamGenerateContent` | JSON 顶层 `"response_format": "url"`，也接受 `responseFormat` | `candidates[].content.parts[].fileData.fileUri` | SSE 或流式 JSON 数组中相同路径 |
+| OpenAI `/v1/images/generations` | JSON 顶层 `"response_format": "url"` | `data[].url` | `image_generation.completed` 的 `url` |
+| OpenAI `/v1/images/edits` | multipart 字段 `response_format=url` | `data[].url` | `image_edit.completed` 的 `url` |
+
+Gemini 请求示例（`POST /v1beta/models/{model}:generateContent` 或 `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`）：
+
+```json
+{
+  "contents": [{"role": "user", "parts": [{"text": "A kingfisher on a branch"}]}],
+  "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "1:1", "imageSize": "2K"}},
+  "response_format": "url"
+}
+```
+
+- 省略顶层字段时行为不变，Gemini 仍遵循原生 `generationConfig.responseFormat.image.delivery`。显式 `b64_json` 返回内联图片，显式 `url` 上传到 COS，两者均优先于该原生图片设置。音频交付和 Interactions 原有的 `response_format` 结构不变。
+- 每张最终图片按指定的格式和尺寸处理后以随机名上传到 `images/YYYY/MM/DD/`。URL 模式不上传或内联 Gemini 思考草图，保留多轮签名。任何持有签名链接的人在 24 小时内均可下载。链接过期不会删除对象，如需三天后清理，请在 COS 上为 `images/` 前缀配置生命周期。
+- 格式不合法返回 400。缺少有效配置时在生成前返回 503。上传失败返回错误，已开始的流通过流内错误报告，不回退到 Base64。已上传的对象按桶生命周期处理。请求账本省略含 COS 签名的正文，保留字节统计。
+
+#### Gemini Files API 交付
+
 `image.delivery` 或 `audio.delivery` 为 `URI` 时：
 
 - 对应的输出图片或音频上传为 Files API 文件，候选 Part 为 `{"fileData":{"mimeType","fileUri":"https://generativelanguage.googleapis.com/v1beta/files/<id>"}}`
@@ -3642,7 +3670,7 @@ File 为 `{name:"files/<id>",displayName,mimeType,sizeBytes,createTime,updateTim
 | `output_compression` | 0–100，默认 100，为 JPEG 与 WebP 的编码质量 |
 | `frame_count`、`frame_duration_ms` | 仅用于 `output_format: "gif"`：`frame_count` 范围 2–16（默认 9），`frame_duration_ms` 为正整数毫秒（默认 200，按 10 ms 取整，上限 655350 ms）；未指定 `size` 与 `quality` 时默认取 `1K`；引导支持多图输出的模型单次生成连续帧并合成为循环 GIF，返回帧数少于请求数时写入服务日志与请求记录 |
 | `complexity` | 映射推理强度（`low`/`medium`/`high` 等） |
-| `response_format` | `url` 返回 data URL；省略或其他值返回 Base64 `b64_json` |
+| `response_format` | `url` 返回 [COS 预签名 HTTPS 链接](#cos-image-urls)，省略或 `b64_json` 返回 Base64 |
 | `stream` | boolean |
 | `safety_identifier`、`user` | 响应回传 `safety_identifier`，为空时回传 `user` |
 | `moderation`、`style`、`partial_images`、`svg` | 没有上游对应项，不影响请求 |
@@ -3655,7 +3683,7 @@ File 为 `{name:"files/<id>",displayName,mimeType,sizeBytes,createTime,updateTim
 - 输出按 `output_format` 编码：PNG 为 8 位 RGB（带透明通道时为 RGBA），WebP 为质量取 `output_compression` 的有损编码，GIF 在模型单次返回多张图片时按 `frame_duration_ms` 合成为循环 GIF89a 动图、返回单张图片时输出单帧 GIF
 - `stream:true` 时以 SSE 返回，每张图片一个 `image_generation.completed` 事件
 
-响应为 `{"created":<UNIX>,"background","data":[{"b64_json":"...","revised_prompt":"..."}],"output_format","quality","size","usage","safety_identifier"?}`，`response_format` 为 `url` 时 `data` 项为 `{"url":"data:<MIME>;base64,...","revised_prompt":"..."}`：
+响应为 `{"created":<UNIX>,"background","data":[{"b64_json":"...","revised_prompt":"..."}],"output_format","quality","size","usage","safety_identifier"?}`，`response_format` 为 `url` 时 `data` 项为 `{"url":"https://...","revised_prompt":"..."}`：
 
 - `size` 为输出图片的实际宽高
 - `background` 为输出图片的实际背景：上游返回带透明通道的图片且 `output_format` 不是 `jpeg` 时为 `transparent`，其余为 `opaque`
@@ -3665,7 +3693,7 @@ File 为 `{name:"files/<id>",displayName,mimeType,sizeBytes,createTime,updateTim
 
 错误：任一张未返回最终图片时返回 HTTP 502 `upstream_error`，结束原因不是正常结束时写入错误消息，例如 `image_recitation`；其他生成错误按该错误返回，整个请求只返回错误。
 
-流式事件为 `{"type":"image_generation.completed","b64_json","usage","background","created_at","output_format","quality","safety_identifier"?,"size"}`：
+流式事件为 `{"type":"image_generation.completed","b64_json","usage","background","created_at","output_format","quality","safety_identifier"?,"size"}`，URL 模式将 `b64_json` 替换为 `url`。
 
 - `size` 为该张图片的实际宽高，`usage` 为该张图片的上游用量
 - 事件在全部图片生成后依次发送，只有完成事件，没有 partial image 事件

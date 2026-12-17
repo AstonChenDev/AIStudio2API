@@ -16,6 +16,7 @@ require (
 	github.com/mrjoshuak/go-jpeg2000 v1.5.12
 	github.com/nationallibraryofnorway/whatwg-url v0.9.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+	github.com/tencentyun/cos-go-sdk-v5 v0.7.77
 	github.com/thesyncim/gopus v0.2.11
 	github.com/tphakala/go-aac v0.7.2
 	github.com/tphakala/go-mp3 v0.5.0
@@ -30,10 +31,14 @@ require (
 )
 
 require (
+	github.com/clbanning/mxj v1.8.4 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
+	github.com/google/go-querystring v1.0.0 // indirect
+	github.com/mitchellh/mapstructure v1.4.3 // indirect
 	github.com/molecule-man/go-brrr v1.2.0 // indirect
+	github.com/mozillazg/go-httpheader v0.2.1 // indirect
 	github.com/tphakala/simd v1.16.0 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/term v0.49.0 // indirect

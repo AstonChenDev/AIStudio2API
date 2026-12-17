@@ -359,8 +359,13 @@ func runServer(ctx context.Context, cfg config.Config, manager *runtimeManager, 
 	}
 	manager.previewAddress = previewListener.Addr().String()
 	manager.settings.Store(requestSettingsOf(manager.currentConfig()))
+	uploadImage, err := newCOSImageUploader(cfg.ImageCOS, nil)
+	if err != nil {
+		slog.Warn("图片 URL 交付不可用", "error", err)
+	}
 	apiHandler := api.NewHandler(manager, api.Config{
-		APIKeys: manager.currentAPIKey, APIKeyState: manager.currentAPIKeyState, Admin: manager, Ledger: manager.ledger, Prompts: manager.prompts, Updates: updater,
+		UploadImage: uploadImage,
+		APIKeys:     manager.currentAPIKey, APIKeyState: manager.currentAPIKeyState, Admin: manager, Ledger: manager.ledger, Prompts: manager.prompts, Updates: updater,
 		AdminAuthEnabled: cfg.AdminAuthEnabled, AdminUsername: cfg.AdminUsername, AdminPassword: cfg.AdminPassword,
 		AdminSessionPath: filepath.Join("runtime", "admin-sessions.json"),
 		MediaDir:         filepath.Join("runtime", "media"), MediaLimit: mediaLimit, MediaLinks: manager.mediaLinks,

@@ -459,6 +459,10 @@ func (capture *bodyCapture) result() (string, int64) {
 	capture.mu.Lock()
 	defer capture.mu.Unlock()
 	text := capture.data.String()
+	// 请求回传的图片引用与生成响应都可能带 COS 签名。保留字节统计，不将临时凭据写入账本。
+	if containsCOSSignature(text) {
+		return "[COS signed URL omitted]", capture.size
+	}
 	if capture.size > int64(len(text)) {
 		text = trimIncompleteUTF8(text)
 	}

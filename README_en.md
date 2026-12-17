@@ -518,6 +518,8 @@ curl http://127.0.0.1:2048/v1beta/models/gemini-2.5-flash-preview-tts:generateCo
 
 ### Image Generation (Nano Banana)
 
+For a 24-hour signed HTTPS download link, set `"response_format": "url"` at the top level of Gemini `generateContent`, `streamGenerateContent` or OpenAI `/v1/images/generations`. Use the same multipart field for `/v1/images/edits`. Omitting the field preserves the original delivery mode. Configure [Tencent Cloud COS image delivery](docs/protocol.md#cos-image-urls) before requesting URLs.
+
 ```bash
 curl http://127.0.0.1:2048/v1/images/generations \
   -H "Authorization: Bearer 123" \
@@ -730,6 +732,8 @@ Process environment variables override the same keys in `.env`, and those settin
 | `CAMOUFOX_BROWSER_MODE` | `isolated` | Camoufox backend only: `isolated` runs one browser per account (default); `shared` runs multiple accounts isolated in one shared browser (faster startup and lower memory with 3+ accounts, slower responses when multiple requests run at the same time); always runs `isolated` while `CAMOUFOX_HEADED=true` |
 | `MEDIA_OUTPUT` | `inline` | How Chat Completions and Messages include generated images and audio: `inline` or `url` |
 | `MEDIA_BASE_URL` | empty | Service address used in media URLs, such as `https://ai.example.com`; empty uses the address of each request and follows `X-Forwarded-Proto` behind a reverse proxy |
+| `IMAGE_COS_BUCKET`, `IMAGE_COS_REGION` | empty | Full private bucket name including APPID and COS region. Restart the application after changing these settings. |
+| `IMAGE_COS_SECRET_ID`, `IMAGE_COS_SECRET_KEY` | empty | Use environment variables for a dedicated COS identity with PutObject and GetObject on `images/*` in the target bucket. |
 
 Notes:
 

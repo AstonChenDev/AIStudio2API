@@ -35,7 +35,9 @@ type Config struct {
 	// MediaLimit 是媒体目录的总字节上限，超过时删除最久未使用的文件
 	MediaLimit int64
 	// MediaLinks 返回媒体输出是否使用 URL 与设置的服务地址
-	MediaLinks    func() (enabled bool, base string)
+	MediaLinks func() (enabled bool, base string)
+	// UploadImage 将最终图片上传到私有对象存储并返回限时下载链接。nil 表示未启用。
+	UploadImage   ImageUploader
 	ResponseModes func() ResponseModes
 	// SearchSettings 返回当前生成服务的搜索型号与全模型搜索设置
 	SearchSettings func() (modelAliases, googleSearch bool)
