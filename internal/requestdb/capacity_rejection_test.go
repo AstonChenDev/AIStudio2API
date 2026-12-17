@@ -135,3 +135,72 @@ func TestCapacityRejectionsInUsageAndHistoricalRollups(t *testing.T) {
 	defer store.Close()
 	assertUsage(store)
 }
+
+// v0.4.0 二开账本已区分容量拒绝，升级后补齐搜索列，既有请求不回填搜索次数。
+func TestCapacityRejectionsUpgradeWithSearches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.db")
+	log := func(level, message string, args ...any) {
+		if level != "INFO" {
+			t.Errorf("%s %s %v", level, message, args)
+		}
+	}
+	now := time.Now().Truncate(time.Millisecond)
+	start, end := localDay(now.UnixMilli())
+	store, err := Open(path, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Record(Row{ID: "old", Time: now, Status: 200, State: "completed"})
+	rejected := Row{ID: "capacity", Time: now, Status: 503, State: "failed", Error: capacityRejectionMessage, UpstreamCalls: []api.UpstreamCall{}}
+	store.Record(rejected)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, _, err := sqlitedb.Open(path, schema, statementCache, rollupTables...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`ALTER TABLE requests DROP COLUMN search;
+		ALTER TABLE hours DROP COLUMN searches;
+		ALTER TABLE days DROP COLUMN searches`)
+	if closeErr := db.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+
+	store, err = Open(path, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Record(rejected) // 升级前的 ID 不重复累计。
+	store.Record(Row{ID: "search", Time: now, Status: 200, State: "completed", Searched: true})
+	store.Record(Row{ID: "upstream", Time: now, Status: 503, State: "failed", Error: "high demand"})
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, source := range []source{fromRequests, fromHours, fromDays} {
+		var totals aggregate
+		if err := store.scan(t.Context(), segment{from: start, to: end, source: source}, nil, totals.add); err != nil {
+			t.Fatal(err)
+		}
+		stats := totals.stats()
+		if stats.Requests != 4 || stats.Succeeded != 2 || stats.CapacityRejected != 1 || stats.Failed != 1 || stats.Searches != 1 {
+			t.Fatalf("source %v: %+v", source, stats)
+		}
+	}
+	// 同毫秒内的两条 503 按 ID 翻页，确认游标与容量拒绝标记使用正确的参数。
+	query := api.UsageRecordQuery{From: time.UnixMilli(start), To: time.UnixMilli(end), Limit: 1, Status: 503}
+	first, err := store.Records(t.Context(), query)
+	if err != nil || len(first.Items) != 1 || first.Items[0].ID != "upstream" || first.Items[0].CapacityRejected || first.NextCursor == "" {
+		t.Fatalf("first page: %+v, %v", first, err)
+	}
+	query.Before = &api.UsageCursor{Time: first.Items[0].Time, ID: first.Items[0].ID}
+	last, err := store.Records(t.Context(), query)
+	if err != nil || len(last.Items) != 1 || last.Items[0].ID != rejected.ID || !last.Items[0].CapacityRejected || last.NextCursor != "" {
+		t.Fatalf("last page: %+v, %v", last, err)
+	}
+}

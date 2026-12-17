@@ -381,18 +381,21 @@ function hideRow(id: string): void {
               <th scope="col" class="px-4 py-2 font-normal">
                 {{ t(view === 'model' ? 'quota.model' : 'quota.account') }}
               </th>
-              <th scope="col" class="px-2 py-2 font-normal break-keep whitespace-normal sm:w-32">
+              <th
+                scope="col"
+                class="px-2 py-2 font-normal break-keep whitespace-normal sm:whitespace-nowrap sm:w-32"
+              >
                 {{ t(view === 'model' ? 'quota.available' : 'quota.availableModels') }}
               </th>
               <th
                 scope="col"
-                class="px-2 py-2 text-right font-normal break-keep whitespace-normal max-sm:hidden sm:w-14"
+                class="px-2 py-2 text-right font-normal break-keep whitespace-normal sm:whitespace-nowrap max-sm:hidden sm:w-14"
               >
                 {{ t('quota.statusCooling') }}
               </th>
               <th
                 scope="col"
-                class="px-2 py-2 text-right font-normal break-keep whitespace-normal max-sm:hidden sm:w-14"
+                class="px-2 py-2 text-right font-normal break-keep whitespace-normal sm:whitespace-nowrap max-sm:hidden sm:w-14"
               >
                 {{ t('quota.statusLimited') }}
               </th>
@@ -404,7 +407,7 @@ function hideRow(id: string): void {
               </th>
               <th
                 scope="col"
-                class="py-2 pr-4 pl-2 font-normal break-keep whitespace-normal sm:w-36"
+                class="py-2 pr-4 pl-2 font-normal break-keep whitespace-normal sm:whitespace-nowrap sm:w-36"
               >
                 {{ t('quota.recovery') }}
               </th>

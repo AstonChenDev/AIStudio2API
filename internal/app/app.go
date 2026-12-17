@@ -371,7 +371,7 @@ func runServer(ctx context.Context, cfg config.Config, manager *runtimeManager, 
 		MediaDir:         filepath.Join("runtime", "media"), MediaLimit: mediaLimit, MediaLinks: manager.mediaLinks,
 		ResponseModes: manager.responseModes, WaitLaunch: manager.WaitLaunch,
 		RequestQueueDisabled: manager.requestQueueDisabled,
-		SearchSettings:       manager.searchSettings, EgressProxy: manager.egressProxy, States: manager.states,
+		SearchSettings:       manager.searchSettings, FileSharing: manager.fileSharing, EgressProxy: manager.egressProxy, States: manager.states,
 		PickPath: manager.pickPath, VoicesDir: filepath.Join("runtime", "voices"),
 	})
 	reqCtx, cancelRequests := context.WithCancel(context.Background())

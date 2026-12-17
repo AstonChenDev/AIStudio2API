@@ -197,11 +197,25 @@ func TestSubscriptionIndependentLimits(t *testing.T) {
 	s.SetRequestPolicy(nil, 1)
 	s.SetSwitchPolicy(0, 1, true)
 	s.pool.SetSubscriptionSwitches(2)
-	var ordinary, quota, subscription int
-	count := func(err error) bool { return s.countSwitchFailure(&ordinary, &quota, &subscription, err) }
+	var ordinary, quota, subscription, highDemand int
+	count := func(err error) bool { return s.countSwitchFailure(&ordinary, &quota, &subscription, &highDemand, err) }
+	busy := &aistudio.RPCError{StatusCode: http.StatusServiceUnavailable, Code: 14, Message: "high demand"}
+	s.SetHighDemandSwitchLimit(1, true)
+	if !count(busy) || count(busy) || highDemand != 2 || ordinary != 0 || quota != 0 || subscription != 0 {
+		t.Fatal(ordinary, quota, subscription, highDemand)
+	}
 	generic := &aistudio.RPCError{StatusCode: 403, Code: 7, Message: "Permission denied"}
 	if !count(generic) || !count(denialRPC()) || !count(denialRPC()) || count(denialRPC()) || count(generic) || ordinary != 2 || subscription != 3 || quota != 0 {
 		t.Fatal(ordinary, quota, subscription)
+	}
+	s.SetHighDemandSwitchLimit(0, true)
+	ordinary, highDemand = 0, 0
+	if count(busy) || ordinary != 0 || highDemand != 1 {
+		t.Fatal("zero limit should return the first upstream 503", ordinary, highDemand)
+	}
+	s.SetHighDemandSwitchLimit(0, false)
+	if !count(busy) || count(generic) || ordinary != 2 || highDemand != 1 {
+		t.Fatal("shared limit should charge ordinary switches", ordinary, highDemand)
 	}
 }
 

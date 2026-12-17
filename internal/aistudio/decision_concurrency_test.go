@@ -207,3 +207,32 @@ func TestDecisionQueueWaitsForDecisionRelease(t *testing.T) {
 		}
 	})
 }
+
+// 已授权 Drive 的账号即使两个 Decision 槽位都在用，普通上传仍按空闲账号优先选择它。
+func TestDecisionSlotsPreserveDriveUploadPriority(t *testing.T) {
+	const granted, unknown, denied = "granted@example.test", "unknown@example.test", "denied@example.test"
+	pool := decisionPool(1, unknown, granted, denied)
+	pool.byID[granted].runtime.Drive = DriveGranted
+	pool.byID[denied].runtime.Drive = DriveDenied
+	ctx := ContextWithRequestQueuePolicy(t.Context(), func() bool { return true })
+	acquire := func(sel AccountSelection) {
+		t.Helper()
+		sel.AccountID = granted
+		lease, err := pool.AcquireFor(ctx, sel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lease.Release() })
+	}
+	acquire(decisionOne)
+	acquire(decisionTwo)
+	ids, err := pool.fileUploadAccountIDs(ctx)
+	if err != nil || len(ids) != 2 || ids[0] != granted || ids[1] != unknown {
+		t.Fatalf("Decision slots full: %v, %v", ids, err)
+	}
+	acquire(chatSelection)
+	ids, err = pool.fileUploadAccountIDs(ctx)
+	if err != nil || len(ids) != 2 || ids[0] != unknown || ids[1] != granted {
+		t.Fatalf("ordinary slot full: %v, %v", ids, err)
+	}
+}

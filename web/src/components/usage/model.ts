@@ -1,5 +1,5 @@
 import { onActivated, onUnmounted, reactive, watch } from 'vue'
-import type { UsageDimension, UsageFilters, UsageStats } from '@/types'
+import type { UsageDimension, UsageFilters, UsageStats, UsageUpstream } from '@/types'
 
 export const relativePresets = ['1h', '6h', '24h', '7d', '30d', '90d'] as const
 export const calendarPresets = [
@@ -233,6 +233,12 @@ export function successRateDenominator(
 export function successRate(stats: UsageStats, includeCapacityRejections = false): number | null {
   const counted = successRateDenominator(stats, includeCapacityRejections)
   return counted > 0 ? stats.succeeded / counted : null
+}
+
+// upstreamRate 返回发往上游的生成调用排除取消后的成功比例
+export function upstreamRate(upstream: UsageUpstream | undefined): number | null {
+  const counted = upstream ? upstream.calls - upstream.canceled : 0
+  return counted > 0 ? upstream!.succeeded / counted : null
 }
 
 const palette = [

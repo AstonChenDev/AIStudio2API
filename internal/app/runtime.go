@@ -115,7 +115,7 @@ func newRuntime(
 	})
 	refresher := newAuthRuntimeRefresher(workers, requests, globalProxy)
 	refresher.store = store
-	refresher.camoufoxHeaded = camoufoxHeaded
+	refresher.SetCamoufoxHeaded(camoufoxHeaded)
 	workers.refresher = refresher
 	client := aistudio.NewClient(aistudio.ClientOptions{
 		Transport:       &authRetryTransport{transport: transport, refresher: refresher},
@@ -171,6 +171,8 @@ type firstEventPolicy struct {
 //   - 叶子锁：modelsMu（models）、modelRetriesMu（modelRetries）
 //   - 叶子锁：catalogRoundMu（目录轮次与缺失探测）、shortQuotaRefreshMu（短 429 节流）
 type trackedService struct {
+	// continuationStep 是自动续写每轮的输出 token 数，保存设置后立即替换
+	continuationStep atomic.Int64
 	// buildNativeNonstream 表示非流式请求优先使用 Build 原生单次调用，保存设置后立即替换
 	buildNativeNonstream atomic.Bool
 	pooled               *aistudio.PooledService
@@ -224,6 +226,8 @@ type trackedService struct {
 	accountSwitchInterval atomic.Int64
 	// quotaSwitchLimit 编码额度失败换号上限：0 表示不限制，k > 0 表示最多换 k-1 次号（零值即默认不限）
 	quotaSwitchLimit atomic.Int64
+	// highDemandSwitchLimit 编码上游 503 后的换号上限：0 表示与其他失败共用 maxAccountSwitches，k > 0 表示单独计数、最多换 k-1 次号
+	highDemandSwitchLimit atomic.Int64
 	// modelMapping 是 MODEL_MAPPING 解析出的模型别名，保存设置后立即替换
 	modelMapping atomic.Pointer[[]config.ModelAlias]
 	// disconnects 记录各模型与通道最近的请求终态，判断成片断连
@@ -361,6 +365,15 @@ func (service *trackedService) SetSwitchPolicy(interval time.Duration, maxQuotaS
 	service.quotaSwitchLimit.Store(int64(max(maxQuotaSwitches, 0)) + 1)
 }
 
+// SetHighDemandSwitchLimit 替换之后的请求在上游返回 503 后的换号上限，separate 为 false 时与其他失败共用 MAX_ACCOUNT_SWITCHES
+func (service *trackedService) SetHighDemandSwitchLimit(limit int, separate bool) {
+	if !separate {
+		service.highDemandSwitchLimit.Store(0)
+		return
+	}
+	service.highDemandSwitchLimit.Store(int64(max(limit, 0)) + 1)
+}
+
 // ApplyHotConfig 热应用生成服务设置使其作用于后续请求，不影响进行中的请求
 func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 	if service.pooled != nil {
@@ -372,9 +385,14 @@ func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 			StripThoughtSignatures: cfg.StripThoughtSignatures,
 			ContinuationRewrite:    cfg.ContinuationRewrite,
 			ContinuationPrompt:     cfg.ContinuationPrompt,
+			ContinuationStep:       int64(cfg.OutputContinuationStep),
+			FileSharing:            cfg.FileSharing,
+			FileSharingUploads:     cfg.FileSharingUploads,
+			FileSharingVideos:      cfg.FileSharingVideos,
 		})
 	}
 	service.buildNativeNonstream.Store(cfg.BuildNativeNonstream)
+	service.continuationStep.Store(int64(cfg.OutputContinuationStep))
 	if cfg.RequestTimeout > 0 {
 		service.timeout.Store(int64(cfg.RequestTimeout))
 	}
@@ -393,6 +411,18 @@ func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 			service.protected.SetSetupTimeout(cfg.InitTimeout)
 		}
 	}
+	if service.workers != nil && service.workers.camoufox != "" {
+		hotCfg := cfg
+		hotCfg.WAABackend = config.WAABackendCamoufox
+		headed, sharedBrowser, noDisplayFallback := effectiveCamoufoxOptions(hotCfg, camoufoxHasDisplay())
+		changed := service.workers.SetCamoufoxOptions(headed, sharedBrowser)
+		if service.refresher != nil {
+			service.refresher.SetCamoufoxHeaded(headed)
+		}
+		if changed && noDisplayFallback {
+			service.requests.log("service", "WARN", "当前环境没有图形界面，Camoufox 有头模式不可用，改按无头模式运行")
+		}
+	}
 	hedgeAuto, hedgeAfter, _ := config.ParseFirstEventHedge(cfg.FirstEventHedge)
 	firstEventTimeout, _ := config.ParseFirstEventTimeout(cfg.FirstEventTimeout)
 	service.firstEventPolicy.Store(&firstEventPolicy{
@@ -409,6 +439,8 @@ func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 	switchInterval, _ := config.ParseAccountSwitchInterval(cfg.AccountSwitchInterval)
 	quotaLimit, quotaLimited, _ := config.ParseMaxQuotaSwitches(cfg.MaxQuotaSwitches)
 	service.SetSwitchPolicy(switchInterval, quotaLimit, quotaLimited)
+	highDemandLimit, highDemandSeparate, _ := config.ParseMaxHighDemandSwitches(cfg.MaxHighDemandSwitches)
+	service.SetHighDemandSwitchLimit(highDemandLimit, highDemandSeparate)
 }
 
 func (service *trackedService) currentFirstEventPolicy() firstEventPolicy {
@@ -2239,7 +2271,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			}
 			failedWorkers[accountID] = struct{}{}
 			promoteFailure = promoteErr
-			if !service.countSwitchFailure(failures, nil, nil, promoteErr) {
+			if !service.countSwitchFailure(failures, nil, nil, nil, promoteErr) {
 				return nil, promotionFailure(service.pool, scoped, promoteErr)
 			}
 			if waitErr := service.waitSwitchInterval(ctx, "", time.Now()); waitErr != nil {
@@ -2602,6 +2634,8 @@ type generateAttempt struct {
 	// quotaFailures 是请求已用掉的额度失败换号次数，续写轮换号在此基础上计数
 	quotaFailures        int
 	subscriptionFailures int
+	// highDemandFailures 是请求已用掉的上游 503 单独计数换号次数，续写轮换号在此基础上计数
+	highDemandFailures int
 	// interaction 是租约账户与通道对该模型的 Interaction 选路
 	interaction aistudio.InteractionRouting
 	// replyTool 表示本次尝试在租约账户与通道上实际是否启用回复工具
@@ -2617,6 +2651,8 @@ type generateRetry struct {
 	buildRejection    *rejectedBuildAttempt
 	// buildOnly 表示请求只能经 Build 通道发送，Build 拒绝参数时不改用 Playground
 	buildOnly bool
+	// continuesInteraction 表示请求续接上游 interaction，上游 404 指 interaction 不存在而非模型下架
+	continuesInteraction bool
 	// attemptFailure 是最近一次既非额度冷却也非 Build 参数拒绝的尝试错误
 	attemptFailure error
 	// missingInlineMedia 表示已因复用的内联附件文件不存在而在同一账户重试过
@@ -2640,6 +2676,8 @@ type generateRetry struct {
 	// quotaFailures 是本次请求中因额度用尽换号重试的次数
 	quotaFailures        int
 	subscriptionFailures int
+	// highDemandFailures 是本次请求中上游返回 503 后单独计数的换号次数
+	highDemandFailures int
 	// lastSwitchFailureAt 是上次准备换号时的失败时刻，用于满足最短换号间隔
 	lastSwitchFailureAt time.Time
 }
@@ -2658,7 +2696,7 @@ type attemptOutcome struct {
 // generateWithRetry 执行跨账户重试、首事件备用请求（hedge）与终态事件转发
 // 通道选路与 Build 回退规则见 docs/build.md「目录与调度」
 // 状态机边界：
-//   - 换号上限：普通、订阅拒绝、额度分别计数，受最短换号间隔和成片断连熔断约束（明确订阅拒绝不等待换号间隔）
+//   - 换号上限：普通、订阅拒绝、额度分别计数，高负载 503 可单独计数，受最短换号间隔和成片断连熔断约束（明确订阅拒绝不等待换号间隔）
 //   - 同账户恢复：Worker 损坏、Build 参数拒绝、缺失内联附件或最后无号可换时的首次 403/Code 7 允许同账户重试
 func (service *trackedService) generateWithRetry(
 	clientCtx context.Context,
@@ -2672,10 +2710,10 @@ func (service *trackedService) generateWithRetry(
 ) {
 	requestedAccountID := strings.TrimSpace(request.AccountID)
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
-	continuationRounds := service.pool.OutputContinuationRounds(modelID, request.Config.MaxOutputTokens)
+	continuationRounds := service.pool.OutputContinuationRounds(modelID, request.Config.MaxOutputTokens, service.continuationStep.Load())
 	unbound := requestedAccountID == "" && resourceID == ""
 	fileBound := requestedAccountID == "" && resourceID != ""
-	retry := &generateRetry{maxAttempts: 1, recoveredWorker: make(map[string]struct{}), buildOnly: aistudio.RequestBuildOnly(request)}
+	retry := &generateRetry{maxAttempts: 1, recoveredWorker: make(map[string]struct{}), buildOnly: aistudio.RequestBuildOnly(request), continuesInteraction: request.PreviousInteractionID != ""}
 	if unbound || fileBound {
 		retry.maxAttempts = max(len(service.pool.EnabledAccounts()), 1)
 	}
@@ -2762,11 +2800,18 @@ func (service *trackedService) generateWithRetry(
 				selection.PreferIdlePage = true
 			}
 		}
-		prefersDrive := !assistant && selection.Channel != aistudio.ChannelBuild &&
-			aistudio.RequestPrefersDrive(request.Contents, keepImages)
-		if unbound && prefersDrive {
-			selection.PreferDrive = true
+		var driveRequired *aistudio.InlineMediaDriveRequiredError
+		if !assistant && selection.Channel != aistudio.ChannelBuild && unbound {
+			selection.PreferDrive = aistudio.RequestPrefersDrive(request.Contents, keepImages)
+			driveRequired = aistudio.RequestDriveRequirement(request.Contents, false)
+			selection.RequireDrive = driveRequired != nil
+			if keepImages && driveRequired == nil {
+				driveRequired = aistudio.RequestDriveRequirement(request.Contents, true)
+				selection.RequireInteractionDrive = driveRequired != nil
+			}
 		}
+		// 引用的 Drive 文件要复制到新账户时，只选 Drive 可用的账户
+		selection.RequireDrive = selection.RequireDrive || copyFiles
 		if len(retry.attempted) > 0 {
 			service.requests.markQueued(request.ID, request.AccountID)
 		}
@@ -2825,6 +2870,8 @@ func (service *trackedService) generateWithRetry(
 			var cooling *aistudio.AllCoolingError
 			switch {
 			case err != nil && aistudio.NoMoreEligibleAccounts(acquireErr):
+			case driveRequired != nil && errors.Is(acquireErr, aistudio.ErrNoDriveAccount):
+				err = driveRequired
 			case retry.attemptFailure != nil && errors.As(acquireErr, &cooling):
 				err = retry.attemptFailure
 			case retry.quotaReason != "" && errors.As(acquireErr, &cooling):
@@ -2862,10 +2909,7 @@ func (service *trackedService) generateWithRetry(
 			service.requests.logRequestProgress(request.ID, accountLabel, "INFO", "排队结束", "waited", time.Since(queueStartedAt))
 		}
 		service.requests.logRequestProgress(request.ID, accountLabel, "INFO", "等待上游响应")
-		hasOtherAccounts := unbound && prefersDrive && attempt+1 < retry.maxAttempts &&
-			service.pool.HasOtherDriveEligibleAccount(requestCtx, selection, retry.attempted)
-		attemptCtx := aistudio.ContextWithInlineFallbackOtherAccounts(requestCtx, hasOtherAccounts)
-		primary := service.startAttempt(attemptCtx, request, resourceID, modelID, fallbackReason, lease, selection, false, retry.failures, retry.quotaFailures, retry.subscriptionFailures, fePolicy.firstEventTimeout)
+		primary := service.startAttempt(requestCtx, request, resourceID, modelID, fallbackReason, lease, selection, false, retry.failures, retry.quotaFailures, retry.subscriptionFailures, retry.highDemandFailures, fePolicy.firstEventTimeout)
 		var plan *hedgePlan
 		if !lease.PlanRecheck() && hedgeable && !primary.interaction.IsAgent() && !primary.replyTool && !hedged {
 			if delay, ok := service.hedgeDelay(modelID, string(lease.Channel())); ok {
@@ -2874,7 +2918,7 @@ func (service *trackedService) generateWithRetry(
 				plan.start = func(hedgeLease *aistudio.AccountLease, hedgeSelection aistudio.AccountSelection) *generateAttempt {
 					hedged = true
 					retry.attempted[hedgeLease.Account().ID] = struct{}{}
-					return service.startAttempt(requestCtx, request, resourceID, modelID, fallbackReason, hedgeLease, hedgeSelection, true, retry.failures, retry.quotaFailures, retry.subscriptionFailures, fePolicy.firstEventTimeout)
+					return service.startAttempt(requestCtx, request, resourceID, modelID, fallbackReason, hedgeLease, hedgeSelection, true, retry.failures, retry.quotaFailures, retry.subscriptionFailures, retry.highDemandFailures, fePolicy.firstEventTimeout)
 				}
 			}
 		}
@@ -3032,6 +3076,7 @@ func (service *trackedService) startAttempt(
 	failures int,
 	quotaFailures int,
 	subscriptionFailures int,
+	highDemandFailures int,
 	firstEventTimeout time.Duration,
 ) *generateAttempt {
 	unbound := strings.TrimSpace(request.AccountID) == "" && resourceID == ""
@@ -3041,8 +3086,8 @@ func (service *trackedService) startAttempt(
 	attempt := &generateAttempt{
 		lease: lease, selection: selection, hedge: hedge, unbound: unbound, accountLabel: lease.Account().Config.Label,
 		proxy: service.proxies.Binding(request.AccountID), workerGeneration: service.workers.WorkerGeneration(request.AccountID),
-		startedAt: time.Now(), activity: &upstreamActivity{}, done: make(chan struct{}), failures: failures, quotaFailures: quotaFailures, subscriptionFailures: subscriptionFailures,
-		interaction: interaction, replyTool: replyTool,
+		startedAt: time.Now(), activity: &upstreamActivity{}, done: make(chan struct{}), failures: failures, quotaFailures: quotaFailures,
+		subscriptionFailures: subscriptionFailures, highDemandFailures: highDemandFailures, interaction: interaction, replyTool: replyTool,
 	}
 	attempt.serving.Store(lease)
 	attemptCtx, cancel := context.WithCancelCause(requestCtx)
@@ -3263,7 +3308,7 @@ func (service *trackedService) continuationAccount(ctx context.Context, requestI
 	if releaseErr := current.Release(); releaseErr != nil {
 		return nil, releaseErr
 	}
-	if !service.countSwitchFailure(&attempt.failures, &attempt.quotaFailures, &attempt.subscriptionFailures, err) {
+	if !service.countSwitchFailure(&attempt.failures, &attempt.quotaFailures, &attempt.subscriptionFailures, &attempt.highDemandFailures, err) {
 		return nil, aistudio.ErrNoEligibleAccount
 	}
 	if !aistudio.SubscriptionDenied(err) {
@@ -3540,6 +3585,9 @@ func (service *trackedService) settleAttempt(
 	if releaseErr := lease.Release(); releaseErr != nil {
 		return attemptOutcome{err: errors.Join(err, releaseErr), failedAt: time.Now(), accountID: accountID, accountLabel: accountLabel}
 	}
+	if !retry.continuesInteraction && service.modelRemoved(requestCtx, accountID, modelID, err, retry.attempted) {
+		return attemptOutcome{err: fmt.Errorf("%w: %s", aistudio.ErrModelNotFound, modelID), failedAt: time.Now(), accountID: accountID, accountLabel: accountLabel}
+	}
 	if service.switchInterval() == 0 {
 		service.workers.spareForCooling(requestCtx, attempt.selection, accountID, cooledUntil)
 	}
@@ -3559,7 +3607,7 @@ func (service *trackedService) settleAttempt(
 		}
 	}
 	if retryable && !buildRejected && !missingInlineMedia && !recoverWorker && !sameAccountChannel {
-		retryable = service.countSwitchFailure(&retry.failures, &retry.quotaFailures, &retry.subscriptionFailures, err)
+		retryable = service.countSwitchFailure(&retry.failures, &retry.quotaFailures, &retry.subscriptionFailures, &retry.highDemandFailures, err)
 	}
 	return attemptOutcome{
 		err: err, retryable: retryable, recoverWorker: recoverWorker,
@@ -3569,8 +3617,8 @@ func (service *trackedService) settleAttempt(
 }
 
 // countSwitchFailure 判断 err 引起的换号是否仍在上限内并递增对应计数
-// 登录失效与发送前冷却不计数，明确的订阅拒绝、额度失败和普通错误各用独立预算。
-func (service *trackedService) countSwitchFailure(failures, quotaFailures, subscriptionFailures *int, err error) bool {
+// 登录失效与发送前冷却不计数，明确的订阅拒绝、额度失败和普通错误各用独立预算。上游高负载 503 默认计入普通错误，可单独设置上限。
+func (service *trackedService) countSwitchFailure(failures, quotaFailures, subscriptionFailures, highDemandFailures *int, err error) bool {
 	if subscriptionFailures != nil && aistudio.SubscriptionDenied(err) {
 		*subscriptionFailures++
 		return *subscriptionFailures <= service.pool.SubscriptionSwitches()
@@ -3585,6 +3633,10 @@ func (service *trackedService) countSwitchFailure(failures, quotaFailures, subsc
 		}
 		*quotaFailures++
 		return int64(*quotaFailures) <= encoded-1
+	}
+	if encoded := service.highDemandSwitchLimit.Load(); encoded > 0 && highDemandFailures != nil && aistudio.UpstreamHighDemand(err) {
+		*highDemandFailures++
+		return int64(*highDemandFailures) <= encoded-1
 	}
 	*failures++
 	return int64(*failures) <= service.maxAccountSwitches.Load()
@@ -4097,6 +4149,7 @@ func (service *trackedService) forwardEvents(
 		case aistudio.EventToolCall:
 			toolCalls++
 		}
+		api.MarkAccessLogSearch(requestCtx, event.Grounding)
 		api.SetAccessLogTarget(requestCtx, event.ProviderModel, accountLabel())
 		if terminal {
 			continue
@@ -4113,6 +4166,9 @@ func (service *trackedService) forwardEvents(
 			if event.TrailingError != nil {
 				api.SetAccessLogTrailingError(requestCtx, event.TrailingError)
 				service.requests.logRequestProgress(requestID, accountLabel(), "WARN", "函数调用之后上游结束生成", "error", event.TrailingError)
+			}
+			if event.OutputStepLimited {
+				service.requests.logRequestProgress(requestID, accountLabel(), "INFO", "回答分多轮生成后达到输出上限；可在设置中调大长输出每轮上限", "model", modelID)
 			}
 			state = "completed"
 			terminal = true
