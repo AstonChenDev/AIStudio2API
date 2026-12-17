@@ -694,7 +694,7 @@ Process environment variables override the same keys in `.env`, and those settin
 | `WARM_WORKER_LIMIT` | `10`, `5` with Camoufox | Number of resident prewarmed accounts; `0` starts workers on demand on the first request |
 | `MAX_ACTIVE_WORKERS` | `20`, `10` with Camoufox | Maximum workers active during peak load |
 | `WARM_STARTUP_CONCURRENCY` | `5` | Camoufox workers started concurrently during prewarming and on-demand scaling (local preparation runs in parallel, page navigation is staggered per egress and parallel across egresses); unlimited with `WAA_BACKEND=spidermonkey` |
-| `PER_ACCOUNT_CONCURRENCY` | `2` | Concurrent requests allowed per account |
+| `PER_ACCOUNT_CONCURRENCY` | `2` | Concurrent regular requests per account. All Decision models share 2 additional slots per eligible account. |
 | `DISABLE_REQUEST_QUEUE` | `false` | Disable queuing. If regular slots are busy or unavailable, Playground generation may try one idle account with a model-specific plan limit after backoff. Return HTTP 503 immediately if no eligible slot is free. |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` rotates across available accounts by least-recently-used (attachments do not pin an account); `fill-first` reuses accounts in order |
 | `ACCOUNT_ORDER` | empty | Accounts `fill-first` uses in order, comma-separated; unlisted accounts follow in ID order. Also adjustable on the Settings page |
@@ -769,7 +769,7 @@ The service loads every account from `AISTUDIO_AUTH_STATES`. Four settings contr
 - `WARM_WORKER_LIMIT`: the resident warm pool (`0` starts workers on demand); raising it prewarms more
 - `MAX_ACTIVE_WORKERS`: the peak worker count; lowering it closes the extra idle workers
 - `WARM_STARTUP_CONCURRENCY`: how many Camoufox workers cold-start at once
-- `PER_ACCOUNT_CONCURRENCY`: request slots per account
+- `PER_ACCOUNT_CONCURRENCY` limits regular requests per account. Each account supporting `createDecision` has 2 extra slots shared by `gemini-decision-1`, `gemini-decision-2` and other Decision models. Each request uses one slot regardless of question count. Neither group can borrow slots from the other.
 
 ### Port Configuration
 

@@ -694,7 +694,7 @@ cp .env.example .env
 | `WARM_WORKER_LIMIT` | `10`，Camoufox 后端 `5` | 常驻预热账户数，`0` 为不预热、在首个请求到达时按需启动 Worker |
 | `MAX_ACTIVE_WORKERS` | `20`，Camoufox 后端 `10` | 高峰期最多同时运行的 Worker 数 |
 | `WARM_STARTUP_CONCURRENCY` | `5` | 预热与按需扩容时同时启动的 Camoufox Worker 数（预热本机准备并行，同一出口的页面导航逐个错开，不同出口并行）；`WAA_BACKEND=spidermonkey` 时不限制 |
-| `PER_ACCOUNT_CONCURRENCY` | `2` | 单账号同时执行的请求数 |
+| `PER_ACCOUNT_CONCURRENCY` | `2` | 单账号普通请求并发上限。所有 Decision 模型在每个账号上另共享 2 个专用槽位 |
 | `DISABLE_REQUEST_QUEUE` | `false` | 禁用排队。常规选号没有空位时，Playground 生成可再尝试一个已过退避期的同模型套餐受限账号。没有合格空位时立即返回 HTTP 503 |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` 按最久未用在可用账户间轮询（不因附件固定账户）；`fill-first` 按顺序优先复用 |
 | `ACCOUNT_ORDER` | 空 | `fill-first` 依次使用的账户，逗号分隔，未列出的账户排在后面并按 ID 排序；也可在设置页调整 |
@@ -769,7 +769,7 @@ cp .env.example .env
 - `WARM_WORKER_LIMIT`：常驻预热规模，`0` 为按需启动，调高时补足预热
 - `MAX_ACTIVE_WORKERS`：峰值 Worker 上限，调低时关闭多出的空闲 Worker
 - `WARM_STARTUP_CONCURRENCY`：同时冷启动的 Camoufox Worker 数
-- `PER_ACCOUNT_CONCURRENCY`：单账户请求槽位
+- `PER_ACCOUNT_CONCURRENCY` 控制单账户的普通请求并发。每个支持 `createDecision` 的账户另有 2 个固定的 Decision 槽位，供 `gemini-decision-1`、`gemini-decision-2` 等模型共用。两类槽位互不借用。一次请求中的多个问题只占一个槽位。
 
 ### 端口配置
 

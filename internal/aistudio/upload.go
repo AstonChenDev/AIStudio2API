@@ -886,7 +886,7 @@ func (p *AccountPool) fileUploadAccountIDs(ctx context.Context) []string {
 		if !account.Config.Enabled || account.State != AccountReady {
 			continue
 		}
-		if account.active < p.perAccountConcurrency {
+		if account.regularActiveLocked() < p.perAccountConcurrency {
 			available = append(available, account.ID)
 			continue
 		}

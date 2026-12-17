@@ -582,7 +582,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': '常駐 Worker 数',
   'settings.maxActiveWorkers': 'ピーク時の Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox の同時起動数',
-  'settings.perAccountConcurrency': 'アカウントあたりの同時リクエスト数',
+  'settings.perAccountConcurrency': 'アカウントごとの通常リクエスト同時実行数',
   'settings.disableRequestQueue': 'リクエストの待ち行列を無効化',
   'settings.disableRequestQueueHelp':
     '指定モデルを実行できるアカウントに空きがなければ、すぐに HTTP 503 を返します。',
@@ -621,9 +621,10 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': 'モデルとプロトコル',
   'settings.workerCapacity': 'Worker 容量',
   'settings.workerCapacityHelp':
-    'スライダーの両端は常駐 Worker 数とピーク時の上限です。常駐数は起動時に準備して常駐させるアカウント数（0 にすると事前起動せず、リクエスト受信時に起動してアイドルタイムアウト後に終了）、上限は同時に動かせる Worker の最大数です。Camoufox 同時起動数は同時にコールドスタートする Worker 数、アカウントごとの同時リクエスト数は 1 アカウントが同時に実行するリクエスト数です',
-  'settings.capacitySummary': '{accounts} 個のアカウントで最大 {requests} 件を同時に処理',
-  'settings.capacitySummaryOne': '1 個のアカウントで最大 {requests} 件を同時に処理',
+    'スライダーの両端は常駐 Worker 数とピーク時の上限です。常駐数は起動時に準備して常駐させるアカウント数（0 にすると事前起動せず、リクエスト受信時に起動してアイドルタイムアウト後に終了）、上限は同時に動かせる Worker の最大数です。Camoufox 同時起動数は同時にコールドスタートする Worker 数です。アカウントごとの同時実行数は通常リクエストに適用されます。対応アカウントには全 Decision モデルで共有する専用枠が別途 2 件あります',
+  'settings.capacitySummary':
+    '{accounts} 個のアカウントで通常リクエストを最大 {requests} 件同時に処理',
+  'settings.capacitySummaryOne': '1 個のアカウントで通常リクエストを最大 {requests} 件同時に処理',
   'settings.accountOrderDrag': '{account} をドラッグして並べ替え',
   'settings.accountOrderRemove': '{account} を削除',
   'settings.accountOrderAdd': '優先アカウントを追加',

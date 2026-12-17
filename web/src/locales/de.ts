@@ -584,7 +584,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': 'Vorgewärmte Worker',
   'settings.maxActiveWorkers': 'Worker-Limit bei Spitzenlast',
   'settings.warmStartupConcurrency': 'Gleichzeitige Camoufox-Starts',
-  'settings.perAccountConcurrency': 'Gleichzeitige Anfragen pro Konto',
+  'settings.perAccountConcurrency': 'Gleichzeitige reguläre Anfragen pro Konto',
   'settings.disableRequestQueue': 'Anfragewarteschlange deaktivieren',
   'settings.disableRequestQueueHelp':
     'Wenn für das angeforderte Modell kein Kontoplatz frei ist, wird sofort HTTP 503 zurückgegeben.',
@@ -623,9 +623,10 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': 'Modelle & Protokolle',
   'settings.workerCapacity': 'Worker-Kapazität',
   'settings.workerCapacityHelp':
-    'Die Reglerenden legen vorgewärmte Worker und das Spitzenlimit fest: Vorgewärmte Worker sind die beim Start geladenen und aktiv gehaltenen Konten (0 deaktiviert das Vorwärmen: Konten starten erst bei Anfragen und schließen nach Leerlauf), das Spitzenlimit ist die Höchstzahl gleichzeitig laufender Worker. Die Camoufox-Startparallelität gibt an, wie viele Worker gleichzeitig kalt starten; die Parallelität pro Konto, wie viele Anfragen ein Konto gleichzeitig ausführt',
-  'settings.capacitySummary': 'Bis zu {requests} gleichzeitige Anfragen über {accounts} Konten',
-  'settings.capacitySummaryOne': 'Bis zu {requests} gleichzeitige Anfragen über 1 Konto',
+    'Die Reglerenden legen vorgewärmte Worker und das Spitzenlimit fest: Vorgewärmte Worker sind die beim Start geladenen und aktiv gehaltenen Konten (0 deaktiviert das Vorwärmen: Konten starten erst bei Anfragen und schließen nach Leerlauf), das Spitzenlimit ist die Höchstzahl gleichzeitig laufender Worker. Die Camoufox-Startparallelität gibt an, wie viele Worker gleichzeitig kalt starten. Das Limit pro Konto gilt für reguläre Anfragen. Alle Decision-Modelle teilen sich 2 zusätzliche Plätze pro unterstütztem Konto',
+  'settings.capacitySummary':
+    'Bis zu {requests} gleichzeitige reguläre Anfragen über {accounts} Konten',
+  'settings.capacitySummaryOne': 'Bis zu {requests} gleichzeitige reguläre Anfragen über 1 Konto',
   'settings.accountOrderDrag': '{account} zum Sortieren ziehen',
   'settings.accountOrderRemove': '{account} entfernen',
   'settings.accountOrderAdd': 'Bevorzugte Konten hinzufügen',

@@ -53,6 +53,35 @@ func TestPublicRequestsRejectFullModelWithoutQueue(t *testing.T) {
 	}
 }
 
+func TestDecisionNoQueueRejectsWhenOnlyDecisionSlotsAreFull(t *testing.T) {
+	service, pool := requestQueueTestService(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	holdCtx := aistudio.ContextWithRequestQueuePolicy(ctx, func() bool { return true })
+	for range 2 {
+		lease, err := pool.AcquireFor(holdCtx, aistudio.AccountSelection{ModelID: "gemini-decision-2", Method: "createDecision"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lease.Release() })
+	}
+	handler := api.NewHandler(service, api.Config{
+		APIKeys:              func() string { return "" },
+		RequestQueueDisabled: func() bool { return true },
+	})
+	body := `{"model":"gemini-decision-2","input":"yes","questions":{"check":{"type":"noul","instructions":"Is this yes?"}}}`
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/decisions", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), aistudio.ErrAccountSlotsUnavailable.Error()) {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body)
+	}
+	if pool.SlotBusy("target@example.test") {
+		t.Fatal("ordinary capacity was consumed")
+	}
+	assertNoDispatchWaiter(t, service)
+}
+
 func TestNoQueueDoesNotWaitForModelCooldown(t *testing.T) {
 	service, pool := requestQueueTestService(t)
 	const model = "gemini-3.8-flash"
@@ -153,8 +182,10 @@ func requestQueueTestService(t *testing.T) (*trackedService, *aistudio.AccountPo
 			Models: []aistudio.Model{{ID: model, Name: "models/" + model, Methods: []string{"generateContent"}}},
 		}
 	}
+	target := readyAccount("target@example.test", "gemini-3.8-flash")
+	target.Models = append(target.Models, aistudio.Model{ID: "gemini-decision-2", Name: "models/gemini-decision-2", Methods: []string{"createDecision"}})
 	pool := aistudio.NewAccountPool([]*aistudio.Account{
-		readyAccount("target@example.test", "gemini-3.8-flash"),
+		target,
 		readyAccount("other@example.test", "gemini-3.6-flash"),
 	}, 1)
 	requests := newRequestRegistry()

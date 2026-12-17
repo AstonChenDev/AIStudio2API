@@ -2126,7 +2126,8 @@ request
   -> if no catalog has the model, wait for the running 24h round,
      or start one now when the last round began over 10 minutes ago
   -> resolve model and endpoint capability
-  -> acquire one PER_ACCOUNT_CONCURRENCY slot
+  -> acquire one of 2 dedicated slots per account for createDecision,
+     or one PER_ACCOUNT_CONCURRENCY slot for other methods
   -> prepare WAA proof
   -> send MakerSuite RPC
   -> stream frames
@@ -2174,7 +2175,7 @@ POST /api/control/stop
 | `unavailable` | 当前运行时不可用 |
 | `disabled` | 配置已停用 |
 
-- `busy` 账户仍按 `PER_ACCOUNT_CONCURRENCY` 判断剩余槽位
+- `busy` 账户按请求方法判断剩余槽位。每个账号的所有 `createDecision` 请求共用 2 个独立槽位，其他请求共用 `PER_ACCOUNT_CONCURRENCY` 个槽位。两类请求都计入 `active_requests`。禁用排队时，目标类别没有可用槽位就返回 HTTP 503。
 - 模型 scope 冷却不改变账户状态，只影响对应请求的候选分类
 
 认证状态写回携带 `authGeneration` 与 `checkedAt`，仅应用账户对象、`authGeneration` 值与时间均匹配当前状态的结果；相同时间以 `ready` 为最终状态。模型访问和冷却写回携带 `modelAccessGeneration` 与 `checked_at`，仅应用 `modelAccessGeneration` 值匹配且时间不早于当前状态的结果；相同时间以 `verified` 为最终状态。失败写入的冷却以收到失败的时刻为检查时间，同范围已有更晚恢复的冷却时保留它。`verified` 表示该账户已经成功调用对应模型或能力。

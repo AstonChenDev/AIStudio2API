@@ -330,7 +330,8 @@ type Account struct {
 	LastUsed              time.Time     `json:"last_used,omitempty"`
 	runtime               accountRuntimeState
 	runtimeData           []byte
-	active                int
+	active                int // 普通与 Decision 租约总数，用于账户独占、文件锁、认证刷新与 Worker 回收
+	activeDecisions       int // active 中使用独立 Decision 槽位的租约数
 	exclusive             bool
 	exclusiveWaiters      int
 	authRefreshers        int
@@ -640,7 +641,7 @@ func QuotaDayStart(now time.Time) time.Time {
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, quotaResetLocation)
 }
 
-// AccountPool 按账户能力、通道与 perAccountConcurrency 并发槽位调度请求
+// AccountPool 按账户能力、通道与普通或 Decision 并发槽位调度请求
 // 锁归属：mu 保护调度表、账户运行态字段与 driveUnavailable；fileBindMu 串行化跨账户文件名查重与绑定；
 // shortQuotaObserver 使用原子指针，sessions 合并同账户并发会话检查
 // 锁序：lease.operation -> account.storageMu -> fileBindMu -> account.runtimeMu -> mu
@@ -693,6 +694,7 @@ type AccountLease struct {
 	pool                  *AccountPool
 	account               *Account
 	exclusive             bool
+	decision              bool
 	authGeneration        uint64
 	modelAccessGeneration uint64
 	checkedAt             time.Time
@@ -1208,7 +1210,7 @@ func modelMatchesID(model Model, modelID string) bool {
 	return false
 }
 
-// NewAccountPool 创建账户调度池，单账户并发槽位上限为 perAccountConcurrency（须 >= 1），默认策略为 round-robin
+// NewAccountPool 创建账户调度池，单账户普通并发上限为 perAccountConcurrency（须 >= 1），默认策略为 round-robin
 func NewAccountPool(accounts []*Account, perAccountConcurrency int) *AccountPool {
 	p := &AccountPool{
 		accounts: append([]*Account(nil), accounts...), byID: make(map[string]*Account, len(accounts)),
@@ -2709,6 +2711,9 @@ func (l *AccountLease) releaseLocked() {
 		l.account.exclusive = false
 	} else if l.account.active > 0 {
 		l.account.active--
+		if l.decision {
+			l.account.activeDecisions--
+		}
 	}
 	if l.channel == ChannelAssistant && !l.assistantDone {
 		l.account.assistantBusy = false
@@ -3792,6 +3797,19 @@ func (p *AccountPool) ClassifyCandidates(
 	return AccountCandidateGroups{}, ErrNoEligibleAccount
 }
 
+// regularActiveLocked 返回已占用的普通槽位数，调用方须持有 pool.mu。
+func (account *Account) regularActiveLocked() int {
+	return account.active - account.activeDecisions
+}
+
+// slotUsageLocked 让候选分类与实际选号按同一方法判断容量，调用方须持有 pool.mu。
+func (p *AccountPool) slotUsageLocked(account *Account, method string) (used, limit int) {
+	if method == decisionMethod {
+		return account.activeDecisions, decisionSlotsPerAccount
+	}
+	return account.regularActiveLocked(), p.perAccountConcurrency
+}
+
 func (p *AccountPool) classifyCandidatesLocked(
 	selection AccountSelection,
 	warmAccountIDs []string,
@@ -3853,14 +3871,15 @@ func (p *AccountPool) classifyCandidatesLocked(
 		}
 		_, isWarm := warm[account.ID]
 		assistantBusy := p.assistantBusyLocked(account, selection)
+		used, limit := p.slotUsageLocked(account, selection.Method)
 		switch {
-		case isWarm && !assistantBusy && !account.exclusive && account.exclusiveWaiters == 0 && account.authRefreshers == 0 && account.active == 0:
+		case isWarm && !assistantBusy && !account.exclusive && account.exclusiveWaiters == 0 && account.authRefreshers == 0 && used == 0:
 			groups.WarmReady = append(groups.WarmReady, account.ID)
-		case isWarm && !assistantBusy && !account.exclusive && account.exclusiveWaiters == 0 && account.authRefreshers == 0 && account.active < p.perAccountConcurrency:
+		case isWarm && !assistantBusy && !account.exclusive && account.exclusiveWaiters == 0 && account.authRefreshers == 0 && used < limit:
 			groups.WarmAvailable = append(groups.WarmAvailable, account.ID)
 		case isWarm:
 			groups.WarmBusy = append(groups.WarmBusy, account.ID)
-		case assistantBusy || account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.active > 0:
+		case assistantBusy || account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || used > 0:
 			groups.StandbyBusy = append(groups.StandbyBusy, account.ID)
 		default:
 			groups.StandbyReady = append(groups.StandbyReady, account.ID)
@@ -3929,7 +3948,8 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 		if noQueue && proofPending && account.pendingProofs > 0 {
 			continue
 		}
-		if account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.active >= p.perAccountConcurrency ||
+		used, limit := p.slotUsageLocked(account, selection.Method)
+		if account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || used >= limit ||
 			candidate.channel == ChannelAssistant && account.assistantBusy {
 			continue
 		}
@@ -3961,6 +3981,10 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			refreshRuntime = leaseLock != nil
 		}
 		account.active++
+		decision := selection.Method == decisionMethod
+		if decision {
+			account.activeDecisions++
+		}
 		var planRecheckModel string
 		if selection.PlanRecheck {
 			planRecheckModel = selection.ModelID
@@ -3986,7 +4010,7 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 			pool: p, account: account, authGeneration: account.authGeneration,
 			modelAccessGeneration: account.modelAccessGeneration, refreshRuntime: refreshRuntime, checkedAt: now.UTC(),
 			channel: candidate.channel, ignoreQuotaCooldown: selection.IgnoreQuotaCooldown, requestSize: selection.RequestSize,
-			proofPending: proofPending, planRecheckModel: planRecheckModel,
+			decision: decision, proofPending: proofPending, planRecheckModel: planRecheckModel,
 		}, time.Time{}, true, nil
 	}
 	return nil, earliest, waitable, nil
@@ -4290,7 +4314,7 @@ func (p *AccountPool) SetSessionCheck(check func(context.Context, *Account) erro
 	p.mu.Unlock()
 }
 
-// SetPerAccountConcurrency 设置单账户并发槽位上限（须 >= 1）并唤醒等待中的请求
+// SetPerAccountConcurrency 设置单账户普通并发槽位上限（须 >= 1）并唤醒等待中的请求
 func (p *AccountPool) SetPerAccountConcurrency(limit int) {
 	p.mu.Lock()
 	p.perAccountConcurrency = limit
@@ -4430,7 +4454,7 @@ func (p *AccountPool) SlotBusy(accountID string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	account := p.byID[strings.TrimSpace(accountID)]
-	return account != nil && (account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.active >= p.perAccountConcurrency)
+	return account != nil && (account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.regularActiveLocked() >= p.perAccountConcurrency)
 }
 
 // Activity 返回账户是否存在活动租约或独占操作及最近使用时间

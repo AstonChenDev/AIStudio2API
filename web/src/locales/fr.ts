@@ -587,7 +587,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': 'Workers préchauffés',
   'settings.maxActiveWorkers': 'Limite de workers en pointe',
   'settings.warmStartupConcurrency': 'Démarrages Camoufox simultanés',
-  'settings.perAccountConcurrency': 'Requêtes simultanées par compte',
+  'settings.perAccountConcurrency': 'Requêtes ordinaires simultanées par compte',
   'settings.disableRequestQueue': 'Désactiver la file des requêtes',
   'settings.disableRequestQueueHelp':
     'Renvoie immédiatement HTTP 503 si aucun créneau de compte ne permet d’utiliser le modèle demandé.',
@@ -626,9 +626,10 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': 'Modèles et protocoles',
   'settings.workerCapacity': 'Capacité des Workers',
   'settings.workerCapacityHelp':
-    'Les extrémités du curseur fixent les Workers préchargés et la limite de pointe : les Workers préchargés sont les comptes chargés au démarrage et maintenus actifs (0 désactive le préchargement : les comptes démarrent à la demande lors des requêtes puis se ferment après inactivité), la limite de pointe est le nombre maximal de Workers simultanés. La simultanéité de démarrage Camoufox indique combien de Workers démarrent à froid ensemble ; la simultanéité par compte, combien de requêtes un compte exécute à la fois',
-  'settings.capacitySummary': "Jusqu'à {requests} requêtes simultanées sur {accounts} comptes",
-  'settings.capacitySummaryOne': "Jusqu'à {requests} requêtes simultanées sur 1 compte",
+    'Les extrémités du curseur fixent les Workers préchargés et la limite de pointe : les Workers préchargés sont les comptes chargés au démarrage et maintenus actifs (0 désactive le préchargement : les comptes démarrent à la demande lors des requêtes puis se ferment après inactivité), la limite de pointe est le nombre maximal de Workers simultanés. La simultanéité de démarrage Camoufox indique combien de Workers démarrent à froid ensemble. La limite par compte concerne les requêtes ordinaires. Tous les modèles Decision se partagent 2 places supplémentaires par compte compatible',
+  'settings.capacitySummary':
+    "Jusqu'à {requests} requêtes ordinaires simultanées sur {accounts} comptes",
+  'settings.capacitySummaryOne': "Jusqu'à {requests} requêtes ordinaires simultanées sur 1 compte",
   'settings.accountOrderDrag': 'Faire glisser {account} pour réordonner',
   'settings.accountOrderRemove': 'Retirer {account}',
   'settings.accountOrderAdd': 'Ajouter des comptes prioritaires',

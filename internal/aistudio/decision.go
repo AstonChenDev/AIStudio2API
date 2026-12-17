@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+const (
+	decisionMethod          = "createDecision"
+	decisionSlotsPerAccount = 2 // 所有 Decision 模型共享，独立于普通并发配置
+)
+
 // DecisionRequest 是 Decisions API 请求，Model 为实时目录中带 createDecision 方法的模型，Input 为各问题共用的输入
 type DecisionRequest struct {
 	Model     string
@@ -89,7 +94,7 @@ var decisionModalities = map[int64]string{1: "text", 2: "image", 3: "audio"}
 // CreateDecision 以目录中有该模型 createDecision 方法的账户回答决策问题，上游拒绝账户、额度用尽或服务端出错时换到其他账户
 func (s *PooledService) CreateDecision(ctx context.Context, request DecisionRequest) (DecisionResult, error) {
 	request.Model = strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
-	selection := AccountSelection{ModelID: request.Model, Method: "createDecision", AccountID: strings.TrimSpace(request.AccountID)}
+	selection := AccountSelection{ModelID: request.Model, Method: decisionMethod, AccountID: strings.TrimSpace(request.AccountID)}
 	return withAccountAttempts(ctx, s, selection, request.Model, func(ctx context.Context, accountID string) (DecisionResult, error) {
 		request.AccountID = accountID
 		return s.client.CreateDecision(ctx, request)
@@ -102,7 +107,7 @@ func (c *Client) CreateDecision(ctx context.Context, request DecisionRequest) (D
 	if err != nil {
 		return DecisionResult{}, err
 	}
-	if !hasMethod(entry.model, "createDecision") {
+	if !hasMethod(entry.model, decisionMethod) {
 		return DecisionResult{}, fmt.Errorf("%w: 模型 %q 的实时目录没有 createDecision 方法", ErrInvalidArgument, entry.model.ID)
 	}
 	body, proofAt, err := EncodeCreateDecisionRequest(request)
@@ -133,7 +138,7 @@ func (t *WorkerProtectedTransport) DoProtectedDecision(ctx context.Context, requ
 		return nil, err
 	}
 	return t.doPreparedDigest(ctx, "", digest, "", "", AccountSelection{
-		ModelID: request.Model, Method: "createDecision", AccountID: request.AccountID,
+		ModelID: request.Model, Method: decisionMethod, AccountID: request.AccountID,
 	}, rpc)
 }
 

@@ -302,7 +302,7 @@ function setWorkerRange(range: number[] | undefined): void {
   form.warm_worker_limit = Math.max(0, Math.min(warm, form.max_active_workers))
 }
 
-// capacitySummary 是当前容量下最多同时处理的请求数：运行的 Worker 数不超过账户数
+// capacitySummary 只估算普通请求并发，Decision 使用每个支持账户的独立名额。
 const capacitySummary = computed(() =>
   t(props.accounts.length === 1 ? 'settings.capacitySummaryOne' : 'settings.capacitySummary')
     .replace(

@@ -579,7 +579,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': 'Warm workers',
   'settings.maxActiveWorkers': 'Peak worker limit',
   'settings.warmStartupConcurrency': 'Camoufox startup concurrency',
-  'settings.perAccountConcurrency': 'Concurrent requests per account',
+  'settings.perAccountConcurrency': 'Concurrent regular requests per account',
   'settings.disableRequestQueue': 'Disable request queue',
   'settings.disableRequestQueueHelp':
     'Return HTTP 503 immediately when the requested model has no available account slot.',
@@ -618,9 +618,10 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': 'Models & protocols',
   'settings.workerCapacity': 'Worker capacity',
   'settings.workerCapacityHelp':
-    'The slider ends set warm Workers and the peak limit: warm Workers are the accounts preloaded and kept running (0 skips preloading, starts accounts on demand for requests, and closes them after idle timeout), and the peak limit is the most Workers running at once. Camoufox startup concurrency is how many Workers cold-start together; per-account concurrency is how many requests one account runs at once',
-  'settings.capacitySummary': 'Up to {requests} concurrent requests across {accounts} accounts',
-  'settings.capacitySummaryOne': 'Up to {requests} concurrent requests on 1 account',
+    'The slider ends set warm Workers and the peak limit: warm Workers are the accounts preloaded and kept running (0 skips preloading, starts accounts on demand for requests, and closes them after idle timeout), and the peak limit is the most Workers running at once. Camoufox startup concurrency is how many Workers cold-start together. The per-account setting limits regular requests. Each eligible account has 2 extra slots shared by all Decision models',
+  'settings.capacitySummary':
+    'Up to {requests} concurrent regular requests across {accounts} accounts',
+  'settings.capacitySummaryOne': 'Up to {requests} concurrent regular requests on 1 account',
   'settings.accountOrderDrag': 'Drag {account} to reorder',
   'settings.accountOrderRemove': 'Remove {account}',
   'settings.accountOrderAdd': 'Add priority accounts',

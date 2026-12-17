@@ -368,7 +368,7 @@ Camoufox 运行中与服务的 WebDriver BiDi 连接断开时，服务最多等 
 | `WARM_WORKER_LIMIT` | 常驻预热账户数 | `10`，Camoufox 后端 `5` |
 | `MAX_ACTIVE_WORKERS` | 活动 Worker 容量上限 | `20`，Camoufox 后端 `10` |
 | `WARM_STARTUP_CONCURRENCY` | 同时冷启动的 Camoufox Worker 数 | `5` |
-| `PER_ACCOUNT_CONCURRENCY` | 单账号同时执行的请求数 | `2` |
+| `PER_ACCOUNT_CONCURRENCY` | 单账号普通请求并发上限，另有 2 个固定的 Decision 槽位 | `2` |
 | `ROUTING_STRATEGY` | 账户选择策略 | `round-robin` |
 | `ACCOUNT_ORDER` | `fill-first` 的账户顺序 | 空 |
 | `MAX_ACCOUNT_SWITCHES` | 非额度失败的换号次数上限 | `3` |
@@ -611,7 +611,8 @@ POST /api/control/start
 并发与 Cookie：
 
 - 并发槽位、Worker 与 WAA 按账户共享
-- 每个账号最多同时租用 `PER_ACCOUNT_CONCURRENCY` 个请求槽位；首个请求获取跨进程文件锁，最后一个请求释放
+- 每个账号有 `PER_ACCOUNT_CONCURRENCY` 个普通槽位和 2 个独立的 Decision 槽位。按 `AccountSelection.Method` 分配，所有 `createDecision` 请求共用后者。热更新普通并发上限只影响普通槽位。
+- 两类租约合计为账户的活动请求数。首个请求获取跨进程文件锁，最后一个请求释放。独占操作、认证刷新及 Worker 回收均检查两类租约。
 - WAA proof 由账号 worker 串行生成，`GenerateContent` 由同一 Camoufox Worker 的页面并发发送并流式读取（`WAA_BACKEND=spidermonkey` 时由账户 runtime 的 Go HTTP 发送）
 - 请求前使用 Worker 当前 Cookie 生成 Authorization，响应头到达后把 Worker Cookie 原子同步到账户持久状态；其他 MakerSuite HTTP 响应的 Cookie 在响应头到达时与最新账户状态合并
 
@@ -715,7 +716,7 @@ Worker 容量由热池目标、活动上限和单账户并发共同约束。
 | 状态 | 含义 |
 | --- | --- |
 | `ready` | 认证有效且存在可调度容量 |
-| `busy` | 账户存在独占操作、认证刷新或活动请求；调度仍按 `PER_ACCOUNT_CONCURRENCY` 判断剩余槽位 |
+| `busy` | 账户存在独占操作、认证刷新或活动请求。调度按请求类别分别判断剩余槽位 |
 | `cooldown` | 账户的全局 `*` 冷却仍有效；模型 `scope`（状态记录范围）冷却只影响对应请求的候选分类 |
 | `auth_required` | 账户级认证失败，需要重新登录或续签 |
 | `restricted` | Google 拒绝账户使用 AI Studio（服务受限、年龄要求或 Workspace 停用），原因写入 `runtime-state.json`；启动、调度与巡检跳过，手动刷新读取成功后恢复；上游要求验证账户时，手动刷新另发一次生成请求，这次生成成功后恢复，其他结果保持受限并返回原因；账户状态改为就绪时直接清除受限记录，下一次请求仍被上游拒绝时重新标为受限 |
