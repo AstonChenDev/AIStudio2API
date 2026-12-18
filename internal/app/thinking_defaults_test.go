@@ -27,7 +27,7 @@ func (p *thinkingProbe) ValidateGenerateRequest(request aistudio.GenerateRequest
 func TestThinkingDefaults(t *testing.T) {
 	service, pool := requestQueueTestService(t)
 	var models []aistudio.Model
-	for _, id := range []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-neon-build", "gemini-3.1-pro"} {
+	for _, id := range []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-neon-build", "gemini-helium", "gemini-helium-build", "gemini-3.1-pro"} {
 		models = append(models, aistudio.Model{ID: id, Methods: []string{"generateContent"}, DefaultThinkingLevel: "HIGH"})
 	}
 	if err := pool.SetCatalog("target@example.test", aistudio.BenefitTierFree, models); err != nil {
@@ -51,6 +51,7 @@ func TestThinkingDefaults(t *testing.T) {
 	const chat = "/v1/chat/completions"
 	const messages = `"messages":[{"role":"user","content":"hi"}]}`
 	const gemini = "/v1beta/models/gemini-4-hydrogen:generateContent"
+	const helium = "/v1beta/models/gemini-helium:generateContent"
 	const contents = `{"contents":[{"parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":`
 	for _, tc := range []struct {
 		name, path, body, effort string
@@ -58,6 +59,12 @@ func TestThinkingDefaults(t *testing.T) {
 		auto                     bool
 	}{
 		{"neon", chat, `{"model":"gemini-4-neon",` + messages, "medium", nil, false},
+		{"helium", chat, `{"model":"gemini-helium",` + messages, "medium", nil, false},
+		{"helium build search", chat, `{"model":"gemini-helium-build-search",` + messages, "medium", nil, false},
+		{"helium high", chat, `{"model":"gemini-helium","reasoning_effort":"high",` + messages, "high", nil, false},
+		{"helium minimal", helium, contents + `{"thinkingLevel":"MINIMAL"}}}`, "MINIMAL", nil, false},
+		{"helium budget", helium, contents + `{"thinkingBudget":0}}}`, "", new(int64), false},
+		{"helium dynamic", helium, contents + `{"thinkingBudget":-1}}}`, "", nil, true},
 		{"hydrogen", gemini, contents + `{"includeThoughts":false}}}`, "medium", nil, false},
 		{"alias", chat, `{"model":"alias",` + messages, "medium", nil, false},
 		{"search", chat, `{"model":"gemini-4-neon-search",` + messages, "medium", nil, false},

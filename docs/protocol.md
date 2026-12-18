@@ -2527,7 +2527,7 @@ OpenAI Chat 与 Anthropic 省略转换后没有 parts 的空历史消息；纯�
 - Anthropic 省略 `thinking` 或 `thinking.type:"disabled"` 时不返回思考正文，续接签名放在正文为空的 `thinking` block 的 `signature` 中；未知 type 返回 `400 invalid_request_error`
 - Chat、Responses 与 Gemini 的协议专属参数见各协议小节
 
-未指定思考参数时，`gemini-4-neon` 与 `gemini-4-hydrogen`（含搜索和 Build 变体）默认使用 `medium`。显式档位或预算优先，动态预算 `-1`、模型后缀 `(auto)` / `(-1)` 和 Anthropic `adaptive` 仍沿用上游自动设置。其他模型保持原有默认值。
+未指定思考参数时，`gemini-4-neon`、`gemini-4-hydrogen` 与 `gemini-helium`（含搜索和 Build 变体）默认使用 `medium`。显式档位或预算优先，动态预算 `-1`、模型后缀 `(auto)` / `(-1)` 和 Anthropic `adaptive` 仍沿用上游自动设置。其他模型保持原有默认值。
 
 ### OpenAI Chat Completions
 

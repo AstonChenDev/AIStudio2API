@@ -436,7 +436,7 @@ func normalizedReasoningEffort(value string) string {
 // DefaultReasoningEffort 返回网关为模型指定的默认档位，空值表示沿用上游默认值。
 func DefaultReasoningEffort(model string) string {
 	switch assistantBaseModelID(model) {
-	case "gemini-4-neon", "gemini-4-hydrogen":
+	case "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium":
 		return "medium"
 	}
 	return ""
