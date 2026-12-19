@@ -717,6 +717,8 @@ cp .env.example .env
 | `MAX_HIGH_DEMAND_SWITCHES` | `shared` | 上游返回 503（模型当前负载过高）后同一请求的换号次数上限，取值 `shared`、`0` 或正整数 |
 | `UPSTREAM_CHANNELS` | `playground` | 生成请求使用的上游通道，`playground`、`build` 逗号分隔；`build` 为旧通道，上游已停用其生成 |
 | `MODEL_MAPPING` | 空 | 客户端模型名到目录模型的映射，每项写成 `别名:模型 ID`，逗号分隔多项 |
+| `MODEL_FAILOVER` | 空 | 模型完成自身全部账户重试后的备用模型映射，每项写成 `源模型:备用模型`，逗号分隔多项；两次尝试串行执行，失败耗时会叠加，已写出首个流式事件的请求不再重放 |
+| `MODEL_FAILOVER_MODE` | `final` | `final` 等源模型全部重试后切换；`first` 在源模型首次可转移失败后切换 |
 | `MODEL_CHANNELS` | 空 | 限定模型只走一个通道，每项写成 `模型 ID:playground` 或 `模型 ID:build`；也可在“模型目录”的模型详情中选择 |
 | `MODEL_ACCOUNTS` | 空 | 模型可用的账户，每项写成 `模型 ID:账户\|账户`，未列出的模型可用全部账户；也可在“模型目录”的模型详情中勾选 |
 | `HIDE_MODELS` | 空 | 不在 API 中显示的模型 ID，逗号分隔；这些模型不出现在 `/v1/models`，请求时返回模型已在设置中隐藏的错误；也可在“模型目录”中逐个切换 |

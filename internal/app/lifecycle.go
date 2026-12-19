@@ -24,7 +24,7 @@ type managedService interface {
 	State() string
 	ApplyCapacity(warmTarget int, maxActive int, startupConcurrency int, perAccountConcurrency int)
 	SetAPIKeyAccounts(map[string][]string)
-	SetRequestPolicy(mapping []config.ModelAlias, maxAccountSwitches int)
+	SetRequestPolicy(mapping []config.ModelAlias, failover []config.ModelAlias, failoverMode string, maxAccountSwitches int)
 	ApplyHotConfig(config.Config)
 	ApplyChannelsAndHidden(config.Config)
 }
@@ -854,7 +854,9 @@ func (manager *runtimeManager) applyGenerationHotConfig(gen *runtimeGeneration, 
 	manager.settings.Store(requestSettingsOf(saved))
 	gen.service.ApplyCapacity(saved.WarmWorkerLimit, saved.MaxActiveWorkers, saved.WarmStartupConcurrency, saved.PerAccountConcurrency)
 	mapping, _ := config.ParseModelMapping(saved.ModelMapping)
-	gen.service.SetRequestPolicy(mapping, saved.MaxAccountSwitches)
+	failover, _ := config.ParseModelFailover(saved.ModelFailover)
+	failoverMode, _ := config.ParseModelFailoverMode(saved.ModelFailoverMode)
+	gen.service.SetRequestPolicy(mapping, failover, failoverMode, saved.MaxAccountSwitches)
 	gen.service.ApplyHotConfig(saved)
 	gen.service.ApplyChannelsAndHidden(saved)
 	manager.setAPIKey(saved.ProxyAPIKey, accounts)

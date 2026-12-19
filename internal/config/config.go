@@ -66,6 +66,8 @@ var configFields = []configField{
 		get: func(c Config) string { return strings.Join(c.UpstreamChannels, ",") },
 	},
 	textField("MODEL_MAPPING", func(c *Config) *string { return &c.ModelMapping }, strings.TrimSpace),
+	textField("MODEL_FAILOVER", func(c *Config) *string { return &c.ModelFailover }, strings.TrimSpace),
+	textField("MODEL_FAILOVER_MODE", func(c *Config) *string { return &c.ModelFailoverMode }, lowerTrim),
 	textField("MODEL_CHANNELS", func(c *Config) *string { return &c.ModelChannels }, strings.TrimSpace),
 	textField("MODEL_ACCOUNTS", func(c *Config) *string { return &c.ModelAccounts }, strings.TrimSpace),
 	textField("HIDE_MODELS", func(c *Config) *string { return &c.HideModels }, strings.TrimSpace),
@@ -245,9 +247,13 @@ type Config struct {
 	// FileSharingUploads 表示允许分享时，没有指定 share 的上传也分享
 	FileSharingUploads bool
 	// FileSharingVideos 表示允许分享时，没有指定 share 的视频任务也分享结果视频
-	FileSharingVideos   bool
-	UpstreamChannels    []string
-	ModelMapping        string
+	FileSharingVideos bool
+	UpstreamChannels  []string
+	ModelMapping      string
+	// ModelFailover 是模型完成自身所有账户重试后使用的一层备用模型映射。
+	ModelFailover string
+	// ModelFailoverMode 是故障转移时机，final 等源模型重试耗尽，first 在首次可转移失败后切换。
+	ModelFailoverMode   string
 	ModelChannels       string
 	ModelAccounts       string
 	WAABackend          string
@@ -317,6 +323,7 @@ func Default() Config {
 		AccountSwitchInterval:  AccountSwitchIntervalOff,
 		MaxQuotaSwitches:       MaxQuotaSwitchesOff,
 		MaxHighDemandSwitches:  MaxHighDemandSwitchesShared,
+		ModelFailoverMode:      "final",
 		FileSharingUploads:     true,
 		FileSharingVideos:      true,
 		UpstreamChannels:       []string{"playground"},
@@ -530,6 +537,14 @@ var configChecks = []configCheck{
 	{[]string{"UPSTREAM_CHANNELS"}, func(c Config) error { return validateUpstreamChannels(c.UpstreamChannels) }},
 	{[]string{"MODEL_MAPPING"}, func(c Config) error {
 		_, err := ParseModelMapping(c.ModelMapping)
+		return err
+	}},
+	{[]string{"MODEL_FAILOVER"}, func(c Config) error {
+		_, err := ParseModelFailover(c.ModelFailover)
+		return err
+	}},
+	{[]string{"MODEL_FAILOVER_MODE"}, func(c Config) error {
+		_, err := ParseModelFailoverMode(c.ModelFailoverMode)
 		return err
 	}},
 	{[]string{"MODEL_CHANNELS"}, func(c Config) error {
@@ -930,6 +945,38 @@ func ParseModelMapping(value string) ([]ModelAlias, error) {
 		mapping = append(mapping, ModelAlias{Alias: alias, Model: strings.TrimPrefix(model, "models/")})
 	}
 	return mapping, nil
+}
+
+// ParseModelFailover 解析逗号分隔的 source:target 模型故障转移映射。
+// 故障转移只允许一层，源模型不能映射到自身，也不能重复配置。
+func ParseModelFailover(value string) ([]ModelAlias, error) {
+	mapping, err := ParseModelMapping(value)
+	if err != nil {
+		return nil, fmt.Errorf("%s", strings.Replace(err.Error(), "MODEL_MAPPING", "MODEL_FAILOVER", 1))
+	}
+	seen := make(map[string]struct{}, len(mapping))
+	for _, item := range mapping {
+		if item.Alias == item.Model {
+			return nil, fmt.Errorf("MODEL_FAILOVER 的源模型不能映射到自身：%s", item.Alias)
+		}
+		if _, exists := seen[item.Alias]; exists {
+			return nil, fmt.Errorf("MODEL_FAILOVER 中模型 %s 重复", item.Alias)
+		}
+		seen[item.Alias] = struct{}{}
+	}
+	return mapping, nil
+}
+
+// ParseModelFailoverMode 解析模型故障转移时机，空值沿用 final。
+func ParseModelFailoverMode(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return "final", nil
+	}
+	if value != "final" && value != "first" {
+		return "", fmt.Errorf("MODEL_FAILOVER_MODE 必须是 final 或 first")
+	}
+	return value, nil
 }
 
 // ParseModelChannels 解析逗号分隔的 模型 ID:通道，返回每个模型限定使用的通道

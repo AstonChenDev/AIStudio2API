@@ -2016,11 +2016,13 @@ GET/DELETE /v1beta/files/{file}
 | `AdminEvent` | `type`、`data` |
 | `UsageLatency` | `avg_ms`、`p50_ms`、`p95_ms`、`p99_ms` |
 | `UsageStats` | `requests`、`succeeded`、`failed`、`canceled`、`rate_limited`、`input_tokens`、`cached_tokens`、`reasoning_tokens`、`reply_tokens`、`total_tokens`、`duration`、`first_event`、`queue_avg_ms`、可选 `last_at`、`searches` |
-| `UsageReport` | `from`、`to`、`bucket_seconds`、`generated_at`、可选 `latest_at`、`totals`、`previous`、`recent`、`cost`、`previous_cost`、`unpriced_models`、`buckets`、`stack_by`、`series`、`groups`、`options` |
+| `UsageFailoverSummary` | `requests`、`succeeded`、`failed`、`canceled`、`avg_delay_ms`、可选 `pairs` |
+| `UsageFailoverPair` | `from`、`to`、`mode`、`requests`、`succeeded`、`failed`、`avg_delay_ms` |
+| `UsageReport` | `from`、`to`、`bucket_seconds`、`generated_at`、可选 `latest_at`、`totals`、`previous`、`recent`、`failover`、`cost`、`previous_cost`、`unpriced_models`、`buckets`、`stack_by`、`series`、`groups`、`options` |
 | `UsagePair` | `account`、`model` 与 `UsageStats` 的字段 |
-| `UsageRecord` | `id`、`time`、`protocol`、`path`、`model`、`account`、`channel`、`status`、`state`、`duration_ms`、`first_event_ms`、`queue_ms`、`proof_ms`、`proof_phases`（`lock_ms`、`interaction_ms`、`refresh_ms`、`compute_ms`、可选 `settings_skipped`：空闲时间不够而没有做的界面操作步数）、`input_tokens`、`cached_tokens`、`reasoning_tokens`、`reply_tokens`、`total_tokens`、`tool_calls`、`error`、`attempts`、`has_body` |
+| `UsageRecord` | `id`、`time`、`protocol`、`path`、`model`、`account`、`channel`、`status`、`state`、`duration_ms`、`first_event_ms`、`queue_ms`、`proof_ms`、`proof_phases`（`lock_ms`、`interaction_ms`、`refresh_ms`、`compute_ms`、可选 `settings_skipped`：空闲时间不够而没有做的界面操作步数）、`input_tokens`、`cached_tokens`、`reasoning_tokens`、`reply_tokens`、`total_tokens`、`tool_calls`、`error`、`attempts`、可选 `failover_from`、`failover_to`、`failover_mode`、`failover_delay_ms`、`has_body` |
 | `UsageRecordPage` | `items`、可选 `next_cursor` |
-| `RequestAttempt` | `account`、`channel`、`error`、`duration_ms`、可选 `hedge`、`superseded` |
+| `RequestAttempt` | `account`、`channel`、`error`、`duration_ms`、可选 `hedge`、`superseded`、`failover_to`、`failover_mode`、`failover_delay_ms` |
 | `FirstEventLatency` | `model`、`channel`、`samples`、`p95_ms` |
 | `RequestBody` | `id`、`time`、`request`、`request_size`、`response`、`response_size` |
 
@@ -2143,7 +2145,7 @@ Chrome 导入列表按 `Preferences.account_info` 中的 Gaia ID 与邮箱逐个
 | `auth_states`、`waa_backend` | 保存值；重启生成服务后生效（生成服务运行中保存时返回 `service_restart_required: true` 与 `active_requests`，可经 `POST /api/control/restart` 一键重启） |
 | `proxy`、`init_timeout`、`request_timeout`、`upstream_channels`、`discover_hidden_models` | 保存值；保存后立即作用于下一次请求与新启动的 Worker，不中断进行中的请求（修改 `proxy` 时后台排空换绑受影响账户的 Worker） |
 | `warm_worker_limit`、`max_active_workers`、`warm_startup_concurrency`、`per_account_concurrency`、`max_account_switches`、`account_switch_interval`、`max_quota_switches` | 保存值；保存后立即作用于当前生成服务 |
-| `model_mapping`、`search_model_aliases`、`google_search`、`media_output`、`media_base_url`、`continuation_rewrite`、`continuation_prompt`、`strip_thought_signatures` | 保存值；保存后作用于新请求，进行中的请求沿用开始时的值 |
+| `model_mapping`、`model_failover`、`model_failover_mode`、`search_model_aliases`、`google_search`、`media_output`、`media_base_url`、`continuation_rewrite`、`continuation_prompt`、`strip_thought_signatures` | 保存值；保存后作用于新请求，进行中的请求沿用开始时的值 |
 | `build_native_nonstream`、`youtube_links` | 保存值；保存后作用于新请求，进行中的请求沿用开始时的值 |
 | `nonstream_keepalive`、`fake_stream` | 保存值；保存后决定新的非流式请求是否保活、新的流式请求是否按非流式生成 |
 | `first_event_hedge`、`first_event_hedge_models`、`first_event_timeout` | 保存值；保存后作用于新请求 |

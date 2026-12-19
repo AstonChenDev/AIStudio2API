@@ -138,6 +138,8 @@ const sections: {
     icon: 'boxes',
     fields: [
       'model_mapping',
+      'model_failover',
+      'model_failover_mode',
       'model_channels',
       'model_accounts',
       'nonstream_keepalive',
@@ -1622,6 +1624,40 @@ async function saveConfig(): Promise<void> {
                 :add-label="t('settings.addMapping')"
                 @change="form.model_mapping = $event"
               />
+            </SettingRow>
+            <SettingRow
+              :label="t('settings.modelFailover')"
+              group-id="setting-model-failover"
+              wide
+              :description="t('settings.modelFailoverHelp')"
+              effect="immediate"
+              :changed="changedFields.has('model_failover')"
+              :env="environmentKey('model_failover')"
+            >
+              <PairRows
+                role="group"
+                aria-labelledby="setting-model-failover-label"
+                :value="form.model_failover"
+                :left-options="modelOptions"
+                :left-placeholder="t('settings.selectModel')"
+                :right-options="modelOptions"
+                :right-placeholder="t('settings.selectModel')"
+                :add-label="t('settings.addModelFailover')"
+                @change="form.model_failover = $event"
+              />
+            </SettingRow>
+            <SettingRow
+              :label="t('settings.modelFailoverMode')"
+              group-id="setting-model-failover-mode"
+              :description="t('settings.modelFailoverModeHelp')"
+              effect="immediate"
+              :changed="changedFields.has('model_failover_mode')"
+              :env="environmentKey('model_failover_mode')"
+            >
+              <UiSelect id="setting-model-failover-mode" v-model="form.model_failover_mode" :class="inputClass">
+                <option value="final">{{ t('settings.modelFailoverModeFinal') }}</option>
+                <option value="first">{{ t('settings.modelFailoverModeFirst') }}</option>
+              </UiSelect>
             </SettingRow>
             <SettingRow
               :label="t('settings.modelChannels')"

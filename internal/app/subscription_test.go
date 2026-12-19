@@ -85,7 +85,7 @@ func TestSubscriptionSwitchBudget(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(tc.failures), func(t *testing.T) {
 			s, f := subscriptionService(t, 24, tc.failures)
-			s.SetRequestPolicy(nil, 1)
+			s.SetRequestPolicy(nil, nil, "final", 1)
 			s.SetSwitchPolicy(time.Hour, 0, false)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
@@ -194,7 +194,7 @@ func TestSubscriptionNoSwitchAfterOutputOrPin(t *testing.T) {
 
 func TestSubscriptionIndependentLimits(t *testing.T) {
 	s, _ := subscriptionService(t, 3, 0)
-	s.SetRequestPolicy(nil, 1)
+	s.SetRequestPolicy(nil, nil, "final", 1)
 	s.SetSwitchPolicy(0, 1, true)
 	s.pool.SetSubscriptionSwitches(2)
 	var ordinary, quota, subscription, highDemand int

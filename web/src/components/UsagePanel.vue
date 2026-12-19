@@ -259,6 +259,8 @@ const kpis = computed(() => {
     buckets.map(pick).filter((item): item is number => item !== null)
   const otherErrors = totals.failed - totals.rate_limited
   const first = totals.first_event
+  const failover = value.failover ?? { requests: 0, succeeded: 0, failed: 0, canceled: 0, avg_delay_ms: 0 }
+  const failoverRate = failover.requests > 0 ? failover.succeeded / failover.requests : null
   return [
     {
       label: t('usage.requests'),
@@ -300,6 +302,23 @@ const kpis = computed(() => {
       ],
       spark: [],
       color: '#22c55e',
+    },
+    {
+      label: t('usage.failover'),
+      icon: 'refresh' as const,
+      value: integer(failover.requests),
+      raw: failover.requests,
+      help: t('usage.failoverHelp'),
+      details: [
+        {
+          label: t('usage.failoverSuccess'),
+          value: `${integer(failover.succeeded)} / ${integer(failover.failed)} · ${percent(failoverRate)}`,
+          tone: failover.succeeded > 0 ? 'text-green-400' : undefined,
+        },
+        { label: t('usage.failoverDelay'), value: duration(failover.avg_delay_ms) },
+      ],
+      spark: [],
+      color: '#f97316',
     },
     {
       label: t('usage.tokens'),
@@ -499,7 +518,7 @@ const statusOptions = computed(() =>
           class="grid grid-cols-1 gap-3 @min-[37rem]:grid-cols-2 @min-[56rem]:grid-cols-3 @min-[110rem]:grid-cols-6"
           aria-hidden="true"
         >
-          <div v-for="index in 6" :key="index" class="h-32 animate-pulse rounded-lg bg-panel"></div>
+          <div v-for="index in 7" :key="index" class="h-32 animate-pulse rounded-lg bg-panel"></div>
         </div>
         <div class="h-80 animate-pulse rounded-lg bg-panel" aria-hidden="true"></div>
         <p class="sr-only" role="status">{{ t('common.loading') }}</p>
@@ -549,7 +568,7 @@ const statusOptions = computed(() =>
           </div>
           <template v-else>
             <div
-              class="grid grid-cols-1 gap-3 @min-[37rem]:grid-cols-2 @min-[56rem]:grid-cols-3 @min-[110rem]:grid-cols-6"
+              class="grid grid-cols-1 gap-3 @min-[37rem]:grid-cols-2 @min-[56rem]:grid-cols-3 @min-[110rem]:grid-cols-6 @min-[130rem]:grid-cols-7"
             >
               <KpiCard
                 v-for="kpi in kpis"
@@ -599,6 +618,21 @@ const statusOptions = computed(() =>
                   </dl>
                 </template>
               </KpiCard>
+            </div>
+            <div
+              v-if="report.failover?.pairs && report.failover.pairs.length > 0"
+              class="flex flex-wrap items-center gap-2 rounded-lg border border-orange-500/20 bg-orange-500/5 px-4 py-3 text-xs"
+            >
+              <span class="font-medium text-orange-300">{{ t('usage.failoverRoutes') }}</span>
+              <span
+                v-for="pair in report.failover?.pairs ?? []"
+                :key="`${pair.from}:${pair.to}`"
+                class="rounded border border-orange-500/20 bg-orange-500/10 px-2 py-1 text-gray-300"
+              >
+                {{ pair.from }} → {{ pair.to }} ·
+                {{ pair.mode === 'first' ? t('settings.modelFailoverModeFirst') : t('settings.modelFailoverModeFinal') }} ·
+                {{ integer(pair.succeeded) }}/{{ integer(pair.requests) }} · {{ duration(pair.avg_delay_ms) }}
+              </span>
             </div>
             <UsageCharts
               :report="report"

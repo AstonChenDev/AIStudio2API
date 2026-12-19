@@ -717,6 +717,8 @@ Process environment variables override the same keys in `.env`, and those settin
 | `MAX_HIGH_DEMAND_SWITCHES` | `shared` | Maximum account switches within one request after Google returns 503 (the model is experiencing high demand): `shared`, `0`, or a positive integer |
 | `UPSTREAM_CHANNELS` | `playground` | Upstream channels for generation requests, `playground` and `build` comma separated; `build` is the legacy channel whose generation upstream has disabled |
 | `MODEL_MAPPING` | empty | Client model names mapped to catalog models, each item `alias:model ID`, comma separated |
+| `MODEL_FAILOVER` | empty | Fallback model after the source model exhausts its account retries, each item `source model:fallback model`, comma separated |
+| `MODEL_FAILOVER_MODE` | `final` | `final` switches after all source-model retries; `first` switches after the first failover-eligible source-model failure |
 | `MODEL_CHANNELS` | empty | Limit a model to one channel, each item `model ID:playground` or `model ID:build`; also selectable in model details on the Model catalog page |
 | `MODEL_ACCOUNTS` | empty | Accounts a model may use, each item `model ID:account\|account`; models not listed can use every account. Also selectable in model details on the Model catalog page |
 | `HIDE_MODELS` | empty | Model IDs not shown in the API, comma-separated; they are left out of `/v1/models` and requests return an error saying the model is hidden in settings. Also switchable per model on the Model catalog page |

@@ -509,6 +509,8 @@ export interface ServiceConfig {
   account_order: string
   upstream_channels: UpstreamChannel[]
   model_mapping: string
+  model_failover: string
+  model_failover_mode: 'final' | 'first'
   model_channels: string
   model_accounts: string
   api_key_accounts: string
@@ -570,6 +572,25 @@ export interface UsageStats {
   searches: number
 }
 
+export interface UsageFailoverPair {
+  from: string
+  to: string
+  mode: 'final' | 'first'
+  requests: number
+  succeeded: number
+  failed: number
+  avg_delay_ms: number
+}
+
+export interface UsageFailoverSummary {
+  requests: number
+  succeeded: number
+  failed: number
+  canceled: number
+  avg_delay_ms: number
+  pairs?: UsageFailoverPair[]
+}
+
 // UsageUpstream 汇总实际发往上游的生成调用，含换号前失败与对冲落败的每一次
 export interface UsageUpstream {
   calls: number
@@ -614,6 +635,7 @@ export interface UsageReport {
   api_key_cost: Record<string, number>
   unpriced_models: string[]
   recent: { minutes: number; requests: number; tokens: number }
+  failover: UsageFailoverSummary
   buckets: UsageBucket[]
   stack_by: UsageDimension
   series: UsageSeries[]
@@ -626,6 +648,9 @@ interface RequestAttempt {
   channel: string
   error: string
   duration_ms: number
+  failover_to?: string
+  failover_mode?: string
+  failover_delay_ms?: number
 }
 
 // ProofPhases 是 WAA 耗时的分项毫秒数
@@ -648,6 +673,10 @@ export interface UsageRecord {
   status: number
   state: string
   capacity_rejected?: boolean
+  failover_from?: string
+  failover_to?: string
+  failover_mode?: string
+  failover_delay_ms?: number
   duration_ms: number
   first_event_ms: number
   last_output_ms: number
