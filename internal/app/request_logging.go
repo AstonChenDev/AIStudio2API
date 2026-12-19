@@ -127,12 +127,13 @@ func requestRow(entry api.AccessLog, finished time.Time) requestdb.Row {
 		Duration: entry.Latency, FirstEvent: entry.FirstEvent, LastOutput: entry.LastOutput,
 		FirstOutputTokens: entry.FirstOutput, OutputChunks: entry.OutputChunks, ReasoningChunks: entry.ReasoningChunks, MaxChunkGap: entry.MaxChunkGap,
 		NonStream: entry.NonStream,
-		Queue: entry.QueueWait, Proof: entry.Proof,
+		Queue:     entry.QueueWait, Proof: entry.Proof,
 		ToolCalls: entry.ToolCalls, ReplyTool: entry.ReplyTool, ReplyToolCalls: entry.ReplyToolCalls, ReplyToolContinuations: entry.ReplyToolContinuations,
 		Error:         cmp.Or(data.Error, entry.TrailingError),
 		Attempts:      entry.Attempts,
 		UpstreamCalls: calls,
-		Searched:      entry.Searched,
+		FailoverFrom:  entry.FailoverFrom, FailoverTo: entry.FailoverTo, FailoverMode: entry.FailoverMode, FailoverDelay: entry.FailoverDelay,
+		Searched: entry.Searched,
 	}
 	if usage := data.Usage; usage != nil {
 		row.InputTokens, row.CachedTokens, row.ReasoningTokens, row.ReplyTokens, row.TotalTokens =

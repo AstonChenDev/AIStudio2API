@@ -564,6 +564,10 @@ func (store *Store) Usage(ctx context.Context, query api.UsageQuery) (api.UsageR
 	if err != nil {
 		return api.UsageReport{}, err
 	}
+	failover, err := store.failoverSummary(ctx, query)
+	if err != nil {
+		return api.UsageReport{}, err
+	}
 	upstream := map[string]map[string]*api.UsageUpstream{"account": {}, "model": {}}
 	addUpstream := func(dimension, key string, stats api.UsageStats) {
 		total := upstream[dimension][key]
@@ -586,8 +590,9 @@ func (store *Store) Usage(ctx context.Context, query api.UsageQuery) (api.UsageR
 		From: query.From.UTC(), To: query.To.UTC(), BucketSeconds: int64(query.Bucket / time.Second), GeneratedAt: now.UTC(),
 		Totals: totals.stats(), Previous: previous.stats(), Cost: current.total, PreviousCost: before.total, APIKeyCost: current.keys,
 		UnpricedModels: unpriced, StackBy: query.Stack,
-		Recent:  api.UsageRecent{Minutes: int(recentWindow / time.Minute), Requests: recent.requests, Tokens: recent.totalTokens},
-		Buckets: make([]api.UsageBucket, len(starts)), Groups: map[string][]api.UsageGroup{},
+		Recent:   api.UsageRecent{Minutes: int(recentWindow / time.Minute), Requests: recent.requests, Tokens: recent.totalTokens},
+		Failover: failover,
+		Buckets:  make([]api.UsageBucket, len(starts)), Groups: map[string][]api.UsageGroup{},
 	}
 	for index, start := range starts {
 		report.Buckets[index] = api.UsageBucket{At: time.UnixMilli(start).UTC(), Cost: current.buckets[index], UsageStats: buckets[index].stats()}
@@ -640,6 +645,85 @@ func optionValues[V any](values map[string]V) []string {
 	return slices.Sorted(maps.Keys(values))
 }
 
+type failoverPairAggregate struct {
+	from, to, mode string
+	requests       int64
+	succeeded      int64
+	failed         int64
+	delayMS        int64
+}
+
+// failoverSummary 从请求明细读取模型故障转移摘要。故障转移频率低，直接扫描范围内明细可保持统计与记录完全一致。
+func (store *Store) failoverSummary(ctx context.Context, query api.UsageQuery) (api.UsageFailoverSummary, error) {
+	clause, filterArgs := filterSQL(query.Filters)
+	args := append([]any{query.From.UnixMilli(), query.To.UnixMilli()}, filterArgs...)
+	rows, err := store.db.QueryContext(ctx, `SELECT state, failover_from, failover_to, failover_mode, failover_delay_ms
+	 FROM requests WHERE time >= ? AND time < ? AND failover_to <> ''`+clause, args...)
+	if err != nil {
+		return api.UsageFailoverSummary{}, err
+	}
+	var total api.UsageFailoverSummary
+	pairs := make(map[[3]string]*failoverPairAggregate)
+	for rows.Next() {
+		var state, from, to, mode string
+		var delayMS int64
+		if err := rows.Scan(&state, &from, &to, &mode, &delayMS); err != nil {
+			return total, errors.Join(err, rows.Close())
+		}
+		if from == "" || to == "" {
+			continue
+		}
+		total.Requests++
+		total.AvgDelayMS += float64(delayMS)
+		switch state {
+		case "cancelled":
+			total.Canceled++
+		case "failed":
+			total.Failed++
+		default:
+			total.Succeeded++
+		}
+		key := [3]string{from, to, mode}
+		pair := pairs[key]
+		if pair == nil {
+			pair = &failoverPairAggregate{from: from, to: to, mode: mode}
+			pairs[key] = pair
+		}
+		pair.requests++
+		pair.delayMS += delayMS
+		switch state {
+		case "failed":
+			pair.failed++
+		default:
+			pair.succeeded++
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return total, err
+	}
+	if total.Requests > 0 {
+		total.AvgDelayMS /= float64(total.Requests)
+	}
+	result := make([]api.UsageFailoverPair, 0, len(pairs))
+	for _, pair := range pairs {
+		avg := float64(0)
+		if pair.requests > 0 {
+			avg = float64(pair.delayMS) / float64(pair.requests)
+		}
+		result = append(result, api.UsageFailoverPair{
+			From: pair.from, To: pair.to, Mode: pair.mode, Requests: pair.requests, Succeeded: pair.succeeded, Failed: pair.failed, AvgDelayMS: avg,
+		})
+	}
+	slices.SortFunc(result, func(left, right api.UsageFailoverPair) int {
+		return cmp.Or(cmp.Compare(right.Requests, left.Requests), strings.Compare(left.From, right.From), strings.Compare(left.To, right.To), strings.Compare(left.Mode, right.Mode))
+	})
+	if len(result) > 8 {
+		result = result[:8]
+	}
+	total.Pairs = result
+	return total, nil
+}
+
 // UsagePairs 返回时间范围内符合筛选的账户与模型组合汇总，按请求数降序、账户与模型升序排列
 //
 // query.Attempts 为 true 时改为按实际发往上游的生成尝试汇总，并排除 CountTokens 路径
@@ -684,6 +768,9 @@ func finalAttemptRecorded(account, state, rowErr string, firstEventMS int64, att
 func deriveUpstreamCalls(account, channel, state, rowErr string, status int, firstEventMS int64, attempts []api.RequestAttempt) []api.UpstreamCall {
 	calls := make([]api.UpstreamCall, 0, len(attempts)+1)
 	for _, attempt := range attempts {
+		if attempt.FailoverTo != "" {
+			continue
+		}
 		if attempt.Account == "" || strings.Contains(attempt.Error, "账户已进入冷却") {
 			continue
 		}

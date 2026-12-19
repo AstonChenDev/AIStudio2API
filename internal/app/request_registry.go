@@ -97,6 +97,19 @@ func (registry *requestRegistry) start(request aistudio.GenerateRequest, cancel 
 	registry.mu.Unlock()
 }
 
+// replaceCancel 替换活动请求的取消函数，供同一请求的模型故障转移接管新的尝试上下文。
+func (registry *requestRegistry) replaceCancel(id string, cancel context.CancelFunc) bool {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	tracked, exists := registry.active[id]
+	if !exists {
+		return false
+	}
+	tracked.cancel = cancel
+	registry.active[id] = tracked
+	return true
+}
+
 func (registry *requestRegistry) markRunning(id string, accountID string, accountLabel string) {
 	registry.mu.Lock()
 	tracked, exists := registry.active[id]

@@ -125,6 +125,27 @@ type UsageRecent struct {
 	Tokens   int64 `json:"tokens"`
 }
 
+// UsageFailoverPair 是用量范围内一组源模型到备用模型的故障转移汇总。
+type UsageFailoverPair struct {
+	From       string  `json:"from"`
+	To         string  `json:"to"`
+	Mode       string  `json:"mode"`
+	Requests   int64   `json:"requests"`
+	Succeeded  int64   `json:"succeeded"`
+	Failed     int64   `json:"failed"`
+	AvgDelayMS float64 `json:"avg_delay_ms"`
+}
+
+// UsageFailoverSummary 是用量范围内模型故障转移的醒目摘要。
+type UsageFailoverSummary struct {
+	Requests   int64               `json:"requests"`
+	Succeeded  int64               `json:"succeeded"`
+	Failed     int64               `json:"failed"`
+	Canceled   int64               `json:"canceled"`
+	AvgDelayMS float64             `json:"avg_delay_ms"`
+	Pairs      []UsageFailoverPair `json:"pairs,omitempty"`
+}
+
 type UsageReport struct {
 	From           time.Time               `json:"from"`
 	To             time.Time               `json:"to"`
@@ -138,6 +159,7 @@ type UsageReport struct {
 	APIKeyCost     map[string]float64      `json:"api_key_cost"`
 	UnpricedModels []string                `json:"unpriced_models"`
 	Recent         UsageRecent             `json:"recent"`
+	Failover       UsageFailoverSummary    `json:"failover"`
 	Buckets        []UsageBucket           `json:"buckets"`
 	StackBy        string                  `json:"stack_by"`
 	Series         []UsageSeries           `json:"series"`
@@ -151,6 +173,10 @@ type RequestAttempt struct {
 	Channel    string `json:"channel"`
 	Error      string `json:"error"`
 	DurationMS int64  `json:"duration_ms"`
+	// FailoverTo 标记一次模型级故障转移，不代表一次实际上游账户调用。
+	FailoverTo      string `json:"failover_to,omitempty"`
+	FailoverMode    string `json:"failover_mode,omitempty"`
+	FailoverDelayMS int64  `json:"failover_delay_ms,omitempty"`
 	// Hedge 表示首事件超时后发起的备用请求，Superseded 表示另一方先返回首事件后被取消
 	Hedge      bool `json:"hedge,omitempty"`
 	Superseded bool `json:"superseded,omitempty"`
@@ -248,6 +274,10 @@ type UsageRecord struct {
 	ReplyToolContinuations int              `json:"reply_tool_continuations"`
 	Error                  string           `json:"error"`
 	Attempts               []RequestAttempt `json:"attempts"`
+	FailoverFrom           string           `json:"failover_from,omitempty"`
+	FailoverTo             string           `json:"failover_to,omitempty"`
+	FailoverMode           string           `json:"failover_mode,omitempty"`
+	FailoverDelayMS        int64            `json:"failover_delay_ms,omitempty"`
 	HasBody                bool             `json:"has_body"`
 }
 

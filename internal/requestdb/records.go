@@ -22,6 +22,7 @@ const exportColumns = `r.id, r.time, r.protocol, r.path, r.model, r.account, r.c
 
 // recordColumns 是请求记录查询读取的列，附加正文和容量拒绝标记。
 const recordColumns = exportColumns + `,
+ r.failover_from, r.failover_to, r.failover_mode, r.failover_delay_ms,
  EXISTS(SELECT 1 FROM request_bodies b WHERE b.id = r.id), ` + capacityRejectionSQL
 
 func recordFilter(query api.UsageRecordQuery) (string, []any) {
@@ -74,7 +75,9 @@ func scanRecord(rows *sql.Rows) (api.UsageRecord, error) {
 	var replyTool int
 	var nonStream int
 	var attempts string
-	if err := rows.Scan(append(exportScanTargets(&record, &at, &replyTool, &attempts, &nonStream), &record.HasBody, &record.CapacityRejected)...); err != nil {
+	if err := rows.Scan(append(exportScanTargets(&record, &at, &replyTool, &attempts, &nonStream),
+		&record.FailoverFrom, &record.FailoverTo, &record.FailoverMode, &record.FailoverDelayMS,
+		&record.HasBody, &record.CapacityRejected)...); err != nil {
 		return record, err
 	}
 	record.ReplyTool = replyTool != 0

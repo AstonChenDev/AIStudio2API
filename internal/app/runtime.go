@@ -230,6 +230,10 @@ type trackedService struct {
 	highDemandSwitchLimit atomic.Int64
 	// modelMapping 是 MODEL_MAPPING 解析出的模型别名，保存设置后立即替换
 	modelMapping atomic.Pointer[[]config.ModelAlias]
+	// modelFailover 是 MODEL_FAILOVER 解析出的模型故障转移映射，保存设置后立即作用于新请求。
+	modelFailover atomic.Pointer[[]config.ModelAlias]
+	// modelFailoverMode 是 MODEL_FAILOVER_MODE，保存设置后作用于新请求。
+	modelFailoverMode atomic.Int32
 	// disconnects 记录各模型与通道最近的请求终态，判断成片断连
 	disconnects disconnectTracker
 	// discoverHiddenModels 表示同步账户目录时探测官网隐藏模型，保存设置后立即替换
@@ -290,7 +294,7 @@ func newTrackedService(
 		shortQuotaRefreshInterval: defaultShortQuotaRefreshInterval,
 	}
 	tracked.timeout.Store(int64(timeout))
-	tracked.SetRequestPolicy(nil, config.DefaultMaxAccountSwitches)
+	tracked.SetRequestPolicy(nil, nil, "final", config.DefaultMaxAccountSwitches)
 	if pool != nil {
 		pool.SetShortQuotaObserver(tracked.refreshAccountStateAfterShortQuota)
 	}
@@ -349,9 +353,20 @@ func (service *trackedService) enterLaunchStep(name string) {
 	}
 }
 
-// SetRequestPolicy 替换之后的请求使用的模型别名与换号次数上限
-func (service *trackedService) SetRequestPolicy(mapping []config.ModelAlias, maxAccountSwitches int) {
+const (
+	modelFailoverFinal int32 = iota
+	modelFailoverFirst
+)
+
+// SetRequestPolicy 替换之后的请求使用的模型别名、故障转移映射、时机与换号次数上限
+func (service *trackedService) SetRequestPolicy(mapping []config.ModelAlias, failover []config.ModelAlias, failoverMode string, maxAccountSwitches int) {
 	service.modelMapping.Store(&mapping)
+	service.modelFailover.Store(&failover)
+	if failoverMode == "first" {
+		service.modelFailoverMode.Store(modelFailoverFirst)
+	} else {
+		service.modelFailoverMode.Store(modelFailoverFinal)
+	}
 	service.maxAccountSwitches.Store(int64(maxAccountSwitches))
 }
 
@@ -432,7 +447,9 @@ func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 		firstEventTimeout: firstEventTimeout,
 	})
 	mapping, _ := config.ParseModelMapping(cfg.ModelMapping)
-	service.SetRequestPolicy(mapping, cfg.MaxAccountSwitches)
+	failover, _ := config.ParseModelFailover(cfg.ModelFailover)
+	failoverMode, _ := config.ParseModelFailoverMode(cfg.ModelFailoverMode)
+	service.SetRequestPolicy(mapping, failover, failoverMode, cfg.MaxAccountSwitches)
 	if service.pool != nil {
 		service.pool.SetSubscriptionSwitches(cfg.SubscriptionSwitches)
 	}
@@ -1121,6 +1138,76 @@ func (service *trackedService) mappedModel(name string) string {
 		}
 	}
 	return name
+}
+
+// failoverModel 返回 MODEL_FAILOVER 中为当前模型配置的一层备用模型。
+// 故障转移发生在模型自身的全部账户重试结束后，不能复用 mappedModel 的请求开始前别名语义。
+func (service *trackedService) failoverModel(name string) (string, bool) {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "models/")
+	if mapping := service.modelFailover.Load(); mapping != nil {
+		for _, alias := range *mapping {
+			if alias.Alias == name {
+				return alias.Model, true
+			}
+		}
+	}
+	return "", false
+}
+
+// modelFailoverEligible 判断终态错误是否属于模型或上游暂时故障。
+// 参数错误、内容安全拦截和客户端取消不会触发另一模型的重放。
+func modelFailoverEligible(ctx context.Context, err error) bool {
+	var idleDeadline *upstreamIdleError
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && !errors.As(err, &idleDeadline) {
+		return false
+	}
+	if ctx.Err() != nil && !errors.As(err, &idleDeadline) {
+		return false
+	}
+	var contentPolicy *aistudio.ContentPolicyError
+	var promptFeedback *aistudio.PromptFeedbackError
+	if errors.As(err, &contentPolicy) || errors.As(err, &promptFeedback) || errors.Is(err, aistudio.ErrInvalidArgument) {
+		return false
+	}
+	if errors.Is(err, aistudio.ErrAccountSlotsUnavailable) || errors.Is(err, aistudio.ErrNoEligibleAccount) || errors.Is(err, aistudio.ErrModelNotFound) {
+		return true
+	}
+	if errors.Is(err, errStreamClosedBeforeFirstEvent) {
+		return true
+	}
+	if idleDeadline != nil {
+		return true
+	}
+	var firstEventTimeout *firstEventTimeoutError
+	if errors.As(err, &firstEventTimeout) {
+		return true
+	}
+	var cooling *aistudio.AllCoolingError
+	if errors.As(err, &cooling) {
+		return true
+	}
+	var readErr *aistudio.ResponseReadError
+	if errors.As(err, &readErr) {
+		return true
+	}
+	var interrupted *aistudio.StreamInterruptedError
+	if errors.As(err, &interrupted) {
+		return true
+	}
+	var transportErr *url.Error
+	if errors.As(err, &transportErr) || errors.Is(err, aistudio.ErrProtectedTransport) {
+		return true
+	}
+	var workerInitErr *accountWorkerInitError
+	if errors.As(err, &workerInitErr) {
+		return true
+	}
+	var rpcErr *aistudio.RPCError
+	if errors.As(err, &rpcErr) {
+		return rpcErr.StatusCode == http.StatusUnauthorized || rpcErr.StatusCode == http.StatusForbidden ||
+			rpcErr.StatusCode == http.StatusTooManyRequests || rpcErr.StatusCode >= http.StatusInternalServerError
+	}
+	return false
 }
 
 // catalogModels 返回管理页使用的完整目录与各模型可用通道
@@ -2598,7 +2685,11 @@ func (service *trackedService) Generate(ctx context.Context, request aistudio.Ge
 	if aistudio.RequestQueueDisabled(requestCtx) {
 		admission = make(chan error, 1)
 	}
-	go service.generateWithRetry(ctx, requestCtx, cancel, generationStartedAt, request, resourceID, events, admission)
+	failoverFirst := service.modelFailoverMode.Load() == modelFailoverFirst
+	if failoverFirst {
+		_, failoverFirst = service.failoverModel(request.Model)
+	}
+	go service.generateWithRetry(ctx, requestCtx, cancel, generationStartedAt, request, resourceID, events, admission, failoverFirst, false)
 	if admission != nil {
 		if err := <-admission; err != nil {
 			return nil, err
@@ -2707,6 +2798,8 @@ func (service *trackedService) generateWithRetry(
 	resourceID string,
 	destination chan<- aistudio.Event,
 	admission chan<- error,
+	failoverFirst bool,
+	failoverAttempted bool,
 ) {
 	requestedAccountID := strings.TrimSpace(request.AccountID)
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
@@ -2714,7 +2807,7 @@ func (service *trackedService) generateWithRetry(
 	unbound := requestedAccountID == "" && resourceID == ""
 	fileBound := requestedAccountID == "" && resourceID != ""
 	retry := &generateRetry{maxAttempts: 1, recoveredWorker: make(map[string]struct{}), buildOnly: aistudio.RequestBuildOnly(request), continuesInteraction: request.PreviousInteractionID != ""}
-	if unbound || fileBound {
+	if !failoverFirst && (unbound || fileBound) {
 		retry.maxAttempts = max(len(service.pool.EnabledAccounts()), 1)
 	}
 	retry.attempted = make(map[string]struct{}, retry.maxAttempts)
@@ -2736,6 +2829,52 @@ func (service *trackedService) generateWithRetry(
 	bursting := service.disconnects.bursting(modelID, generationStartedAt)
 	var lastChannel aistudio.Channel
 	settled, broken := make(map[string]struct{}), make(map[string]struct{})
+	attemptFailover := func(currentModel string, attemptErr error) bool {
+		if failoverAttempted {
+			return false
+		}
+		fallbackModel, ok := service.failoverModel(currentModel)
+		if !ok || !modelFailoverEligible(requestCtx, attemptErr) {
+			return false
+		}
+		fallbackModel = service.catalogModelID(requestCtx, fallbackModel)
+		if fallbackModel == "" || fallbackModel == currentModel || service.modelUnavailable(fallbackModel) != nil {
+			return false
+		}
+		fallbackCtx, fallbackCancel, fallbackErr := service.dataRequestContext(clientCtx)
+		if fallbackErr != nil || fallbackCtx.Err() != nil {
+			if fallbackCancel != nil {
+				fallbackCancel()
+			}
+			return false
+		}
+		oldCancel := cancel
+		combinedCancel := func() {
+			oldCancel()
+			fallbackCancel()
+		}
+		if !service.requests.replaceCancel(request.ID, combinedCancel) {
+			fallbackCancel()
+			return false
+		}
+		oldCancel()
+		mode := "final"
+		if failoverFirst {
+			mode = "first"
+		}
+		api.SetAccessLogFailover(clientCtx, currentModel, fallbackModel, mode, time.Since(generationStartedAt))
+		service.requests.logRequestProgress(request.ID, "request", "WARN", "模型故障转移",
+			"from_model", currentModel, "to_model", fallbackModel, "reason", attemptErr.Error(), "mode", mode)
+		// no-queue 模式下，首个模型可能尚未取得账户。先让调用方拿到事件流，
+		// 再在同一请求里异步尝试备用模型，避免把一次可恢复的转移暴露成 503。
+		if admission != nil {
+			admission <- nil
+			admission = nil
+		}
+		request.Model = fallbackModel
+		service.generateWithRetry(clientCtx, fallbackCtx, combinedCancel, generationStartedAt, request, resourceID, destination, admission, false, true)
+		return true
+	}
 	for attempt := 0; attempt < retry.maxAttempts; attempt++ {
 		selectionAccountID := requestedAccountID
 		recoveringAccount := retry.recoveryAccountID != ""
@@ -2857,12 +2996,12 @@ func (service *trackedService) generateWithRetry(
 			fallbackReason = "账户 Build 通道冷却或不支持此模型"
 		}
 		if acquireErr != nil {
-			if errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) && service.awaitCatalogSync(requestCtx) {
+			if !failoverFirst && errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) && service.awaitCatalogSync(requestCtx) {
 				retry.maxAttempts++
 				continue
 			}
 			var ownerCooling *aistudio.AllCoolingError
-			if fileBound && !copyFiles && (errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.Is(acquireErr, aistudio.ErrAccountSlotsUnavailable) || errors.As(acquireErr, &ownerCooling)) && requestCtx.Err() == nil {
+			if !failoverFirst && fileBound && !copyFiles && (errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.Is(acquireErr, aistudio.ErrAccountSlotsUnavailable) || errors.As(acquireErr, &ownerCooling)) && requestCtx.Err() == nil {
 				copyFiles = true
 				retry.maxAttempts++
 				continue
@@ -2883,6 +3022,9 @@ func (service *trackedService) generateWithRetry(
 				err = &aistudio.AllCoolingError{ModelID: cooling.ModelID, Until: until, Reason: retry.quotaReason}
 			default:
 				err = acquireErr
+			}
+			if failoverFirst && attemptFailover(modelID, err) {
+				return
 			}
 			if recoveringAccount && unbound && requestCtx.Err() == nil {
 				retry.attempted[selectionAccountID] = struct{}{}
@@ -2986,6 +3128,9 @@ func (service *trackedService) generateWithRetry(
 			break
 		}
 		err = last.err
+		if failoverFirst && attemptFailover(modelID, err) {
+			return
+		}
 		if !last.retryable || lease.PlanRecheck() && !aistudio.SubscriptionDenied(err) {
 			break
 		}
@@ -3023,6 +3168,9 @@ func (service *trackedService) generateWithRetry(
 		}
 		if activity != nil {
 			api.SetAccessLogUpstreamBytes(requestCtx, activity.bytes.Load())
+		}
+		if attemptFailover(modelID, err) {
+			return
 		}
 		err = accountsUnavailable(endedRequestError(requestCtx, err), retry.rejectionUntil)
 		api.SetAccessLogError(requestCtx, err)

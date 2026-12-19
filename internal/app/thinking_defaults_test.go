@@ -35,7 +35,7 @@ func TestThinkingDefaults(t *testing.T) {
 	}
 	service.replaceModelSnapshot(models)
 	service.visibility.Store(&modelVisibility{buildChatModels: true})
-	service.SetRequestPolicy([]config.ModelAlias{{Alias: "alias", Model: "gemini-4-hydrogen"}}, 1)
+	service.SetRequestPolicy([]config.ModelAlias{{Alias: "alias", Model: "gemini-4-hydrogen"}}, nil, "final", 1)
 	for _, m := range service.catalogModels() {
 		want := "MEDIUM"
 		if m.ID == "gemini-3.1-pro" {

@@ -69,6 +69,10 @@ type accessLogMetadata struct {
 	proof                  ProofTiming
 	attempts               []RequestAttempt
 	upstreamCalls          []UpstreamCall
+	failoverFrom           string
+	failoverTo             string
+	failoverMode           string
+	failoverDelay          time.Duration
 	searched               bool
 	authorized             bool
 	apiKey                 string
@@ -162,7 +166,7 @@ func (metadata *accessLogMetadata) finished(status int, disconnected bool) Acces
 	return AccessLog{
 		Status: status, FirstEvent: metadata.firstEvent, FirstOutput: metadata.firstOutput,
 		LastOutput: metadata.lastOutput, OutputChunks: metadata.outputChunks, ReasoningChunks: metadata.reasoningChunks, MaxChunkGap: metadata.maxChunkGap,
-		NonStream: metadata.nonStream,
+		NonStream:     metadata.nonStream,
 		TrailingError: metadata.trailingError, QueueWait: metadata.queueWait, Proof: metadata.proof,
 		UpstreamBytes: metadata.upstreamBytes, Usage: metadata.usage, ToolCalls: metadata.toolCalls,
 		ReplyTool: metadata.replyTool, ReplyToolCalls: metadata.replyToolCalls, ReplyToolContinuations: metadata.replyToolContinuations,
@@ -172,6 +176,7 @@ func (metadata *accessLogMetadata) finished(status int, disconnected bool) Acces
 		RequestID: metadata.requestID, Model: metadata.model, Account: metadata.account, Channel: metadata.channel,
 		FinishReason: metadata.finishReason, Error: metadata.err, Canceled: metadata.canceled, Generation: metadata.generation,
 		Attempts: slices.Clone(metadata.attempts), UpstreamCalls: calls, Searched: metadata.searched, Authorized: metadata.authorized, APIKey: metadata.apiKey,
+		FailoverFrom: metadata.failoverFrom, FailoverTo: metadata.failoverTo, FailoverMode: metadata.failoverMode, FailoverDelay: metadata.failoverDelay,
 	}
 }
 
@@ -225,6 +230,18 @@ func AddAccessLogAttempt(ctx context.Context, attempt RequestAttempt) {
 	if metadata, ok := ctx.Value(accessLogContextKey{}).(*accessLogMetadata); ok {
 		metadata.mu.Lock()
 		metadata.attempts = append(metadata.attempts, attempt)
+		metadata.mu.Unlock()
+	}
+}
+
+// SetAccessLogFailover 记录一次模型级故障转移，供请求账本和用量页汇总。
+func SetAccessLogFailover(ctx context.Context, from, to, mode string, delay time.Duration) {
+	if metadata, ok := ctx.Value(accessLogContextKey{}).(*accessLogMetadata); ok {
+		metadata.mu.Lock()
+		metadata.failoverFrom, metadata.failoverTo, metadata.failoverMode, metadata.failoverDelay = from, to, mode, delay
+		metadata.attempts = append(metadata.attempts, RequestAttempt{
+			FailoverTo: to, FailoverMode: mode, FailoverDelayMS: delay.Milliseconds(), Error: "模型故障转移",
+		})
 		metadata.mu.Unlock()
 	}
 }

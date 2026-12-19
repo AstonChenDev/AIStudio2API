@@ -193,6 +193,10 @@ type AccessLog struct {
 	Generation             bool
 	Attempts               []RequestAttempt
 	UpstreamCalls          []UpstreamCall
+	FailoverFrom           string
+	FailoverTo             string
+	FailoverMode           string
+	FailoverDelay          time.Duration
 	Authorized             bool
 	// APIKey 是请求所用 API key 的标识，没有配置 key 时为空
 	APIKey string
@@ -410,6 +414,8 @@ type RuntimeConfig struct {
 	MaxHighDemandSwitches     string               `json:"max_high_demand_switches"`
 	UpstreamChannels          []string             `json:"upstream_channels"`
 	ModelMapping              string               `json:"model_mapping"`
+	ModelFailover             string               `json:"model_failover"`
+	ModelFailoverMode         string               `json:"model_failover_mode"`
 	ModelChannels             string               `json:"model_channels"`
 	ModelAccounts             string               `json:"model_accounts"`
 	APIKeyAccounts            string               `json:"api_key_accounts"`

@@ -66,6 +66,45 @@ func TestLedgerUsageAndBodies(t *testing.T) {
 	}
 }
 
+func TestLedgerFailoverSummary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.db")
+	store, err := Open(path, func(string, string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	store.Record(Row{
+		ID: "failover-ok", Time: now.Add(-time.Minute), Model: "gemini-4-hydrogen", State: "completed", Status: 200,
+		FailoverFrom: "gemini-4-hydrogen", FailoverTo: "gemini-helium", FailoverMode: "first", FailoverDelay: 3 * time.Second,
+		Attempts: []api.RequestAttempt{{FailoverTo: "gemini-helium", FailoverMode: "first", FailoverDelayMS: 3000}},
+	})
+	store.Record(Row{
+		ID: "failover-failed", Time: now.Add(-30 * time.Second), Model: "gemini-4-hydrogen", State: "failed", Status: 503,
+		FailoverFrom: "gemini-4-hydrogen", FailoverTo: "gemini-helium", FailoverMode: "final", FailoverDelay: time.Second,
+		Attempts: []api.RequestAttempt{{FailoverTo: "gemini-helium", FailoverMode: "final", FailoverDelayMS: 1000}},
+	})
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path, func(string, string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	report, err := store.Usage(context.Background(), api.UsageQuery{
+		From: now.Add(-time.Hour), To: now, Bucket: time.Hour, Location: time.UTC, Stack: "model",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Failover.Requests != 2 || report.Failover.Succeeded != 1 || report.Failover.Failed != 1 || report.Failover.AvgDelayMS != 2000 {
+		t.Fatalf("failover=%+v", report.Failover)
+	}
+	if len(report.Failover.Pairs) != 2 || report.Failover.Pairs[0].From != "gemini-4-hydrogen" || report.Failover.Pairs[0].To != "gemini-helium" || report.Failover.Pairs[0].Mode != "final" {
+		t.Fatalf("failover pairs=%+v", report.Failover.Pairs)
+	}
+}
+
 // TestLedgerTimeZoneChange 验证服务器时区改变后重新打开账本时按新时区重建本地日汇总，小时汇总与原始记录不变
 func TestLedgerTimeZoneChange(t *testing.T) {
 	local := time.Local

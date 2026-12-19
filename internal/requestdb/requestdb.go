@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS requests (
  proof_interaction_ms INTEGER NOT NULL DEFAULT 0, proof_refresh_ms INTEGER NOT NULL DEFAULT 0, proof_compute_ms INTEGER NOT NULL DEFAULT 0,
  reply_tool INTEGER NOT NULL DEFAULT 0, reply_tool_calls INTEGER NOT NULL DEFAULT 0, reply_tool_continuations INTEGER NOT NULL DEFAULT 0,
  api_key TEXT NOT NULL DEFAULT '', upstream_calls TEXT NOT NULL DEFAULT '',
+ failover_from TEXT NOT NULL DEFAULT '', failover_to TEXT NOT NULL DEFAULT '', failover_mode TEXT NOT NULL DEFAULT '', failover_delay_ms INTEGER NOT NULL DEFAULT 0,
  last_output_ms INTEGER NOT NULL DEFAULT 0, first_output_tokens INTEGER NOT NULL DEFAULT 0,
  output_chunks INTEGER NOT NULL DEFAULT 0, reasoning_chunks INTEGER NOT NULL DEFAULT 0, max_chunk_gap_ms INTEGER NOT NULL DEFAULT 0,
  non_stream INTEGER NOT NULL DEFAULT 0, search INTEGER NOT NULL DEFAULT 0);
@@ -80,6 +81,7 @@ CREATE INDEX IF NOT EXISTS requests_time ON requests(time, id);
 CREATE INDEX IF NOT EXISTS requests_model_time ON requests(model, time, id);
 CREATE INDEX IF NOT EXISTS requests_account_time ON requests(account, time, id);
 CREATE INDEX IF NOT EXISTS requests_state_time ON requests(state, time, id);
+CREATE INDEX IF NOT EXISTS requests_failover_time ON requests(time) WHERE failover_to <> '';
 CREATE TABLE IF NOT EXISTS hours (` + rollupColumns + `) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS days (` + rollupColumns + `) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS attempt_hours (` + attemptRollupColumns + `) WITHOUT ROWID;
@@ -122,6 +124,10 @@ type Row struct {
 	Error                  string
 	Attempts               []api.RequestAttempt
 	UpstreamCalls          []api.UpstreamCall
+	FailoverFrom           string
+	FailoverTo             string
+	FailoverMode           string
+	FailoverDelay          time.Duration
 	// Searched 表示上游响应带有 Google 搜索依据
 	Searched bool
 }
@@ -429,13 +435,15 @@ func (store *Store) write(batch []write) (err error) {
 			insertErr := tx.QueryRow(`INSERT OR IGNORE INTO requests (id, time, protocol, path, model, account, channel, status, state,
  duration_ms, first_event_ms, queue_ms, input_tokens, reasoning_tokens, reply_tokens, total_tokens, tool_calls, error, attempts,
  cached_tokens, proof_ms, proof_lock_ms, proof_interaction_ms, proof_refresh_ms, proof_compute_ms, reply_tool, reply_tool_calls,
- reply_tool_continuations, api_key, upstream_calls, last_output_ms, first_output_tokens, output_chunks, reasoning_chunks,
- max_chunk_gap_ms, non_stream, search) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING `+capacityRejectionSQL,
+ reply_tool_continuations, api_key, upstream_calls, failover_from, failover_to, failover_mode, failover_delay_ms,
+ last_output_ms, first_output_tokens, output_chunks, reasoning_chunks,
+ max_chunk_gap_ms, non_stream, search) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING `+capacityRejectionSQL,
 				row.ID, row.Time.UnixMilli(), row.Protocol, row.Path, row.Model, row.Account, row.Channel, row.Status, row.State,
 				row.Duration.Milliseconds(), row.FirstEvent.Milliseconds(), row.Queue.Milliseconds(),
 				row.InputTokens, row.ReasoningTokens, row.ReplyTokens, row.TotalTokens, row.ToolCalls, row.Error, item.attemptsJSON,
 				row.CachedTokens, row.Proof.Total.Milliseconds(), row.Proof.Lock.Milliseconds(), row.Proof.Interaction.Milliseconds(),
 				row.Proof.Refresh.Milliseconds(), row.Proof.Compute.Milliseconds(), replyTool, row.ReplyToolCalls, row.ReplyToolContinuations, row.APIKey, item.upstreamCalls,
+				row.FailoverFrom, row.FailoverTo, row.FailoverMode, row.FailoverDelay.Milliseconds(),
 				row.LastOutput.Milliseconds(), row.FirstOutputTokens, row.OutputChunks, row.ReasoningChunks, row.MaxChunkGap.Milliseconds(), nonStream, searched,
 				capacityRejectionMessage).Scan(&capacityRejected)
 			switch {
