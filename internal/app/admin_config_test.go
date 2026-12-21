@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -61,6 +62,9 @@ func TestAdminConfig(t *testing.T) {
 	value.Proxy = "http://127.0.0.1:1234"
 	value.AutoStart = true
 	value.DisableRequestQueue = new(true)
+	value.ModelGroups = "daily:gemini-3.8-flash|gemini-4-neon"
+	value.ModelFailover = "daily:gemini-helium"
+	value.ModelFailoverMode = "first"
 	value.AccountSwitchInterval = "5"
 	value.MaxQuotaSwitches = "1"
 	value.MaxHighDemandSwitches = "2"
@@ -74,6 +78,9 @@ func TestAdminConfig(t *testing.T) {
 	}
 	if saved.MaxHighDemandSwitches != "2" || !saved.FileSharing {
 		t.Fatalf("high demand limit=%q file sharing=%v", saved.MaxHighDemandSwitches, saved.FileSharing)
+	}
+	if saved.ModelGroups != value.ModelGroups || saved.ModelFailover != value.ModelFailover || saved.ModelFailoverMode != value.ModelFailoverMode {
+		t.Fatal("model group and failover settings did not survive an admin save")
 	}
 	if saved.ImageCOS != cfg.ImageCOS {
 		t.Fatal("admin changes must preserve server-side image storage settings")
@@ -226,6 +233,31 @@ func TestCamoufoxAdvancedAdminConfigAndOptions(t *testing.T) {
 	smUpdated.WAABackend = config.WAABackendSpiderMonkey
 	if got := manager.decorateRuntimeConfig(smUpdated, smCfg); got.ServiceRestartRequired {
 		t.Fatalf("spidermonkey running service should not require restart: %+v", got)
+	}
+
+	// 核对 CAMOUFOX_PATH / CAMOUFOX_VERSION 校验（缺失路径与非法版本拒绝，自定义值在 Camoufox 运行中触发重启标记）
+	missingPath := value
+	missingPath.CamoufoxPath = filepath.Join(t.TempDir(), "missing-camoufox")
+	if _, err := admin.UpdateRuntimeConfig(ctx, missingPath); err == nil {
+		t.Fatal("missing CAMOUFOX_PATH should fail")
+	}
+	badVer := value
+	badVer.CamoufoxVersion = "../bad"
+	if _, err := admin.UpdateRuntimeConfig(ctx, badVer); err == nil {
+		t.Fatal("invalid CAMOUFOX_VERSION should fail")
+	}
+	withVer := value
+	withVer.CamoufoxVersion = "158.0.1-clock.2"
+	savedWithVer, err := admin.UpdateRuntimeConfig(ctx, withVer)
+	if err != nil {
+		t.Fatalf("different major CAMOUFOX_VERSION should be allowed: %v", err)
+	}
+	if got := manager.decorateRuntimeConfig(savedWithVer, cfg); !got.ServiceRestartRequired {
+		t.Fatalf("changing camoufox_version while camoufox backend running should require restart: %+v", got)
+	}
+	smUpdated.CamoufoxVersion = "158.0.1-clock.2"
+	if got := manager.decorateRuntimeConfig(smUpdated, smCfg); got.ServiceRestartRequired {
+		t.Fatalf("spidermonkey running service should not require restart on camoufox_version change: %+v", got)
 	}
 
 	// 核对 effectiveCamoufoxOptions 全部组合（有头与共用可自由组合，无显示环境回退无头）
@@ -465,5 +497,89 @@ func TestCamoufoxHotConfigDoesNotInterruptInFlightLease(t *testing.T) {
 	}
 	if cfgAfterSwitch.Headless || !cfgAfterSwitch.SharedBrowser {
 		t.Fatalf("切换后目标配置错误: %+v, want Headless=false SharedBrowser=true", cfgAfterSwitch)
+	}
+}
+
+type noopRunningService struct {
+	stubStateService
+}
+
+func (s *noopRunningService) ApplyCapacity(int, int, int, int)      {}
+func (s *noopRunningService) SetAPIKeyAccounts(map[string][]string) {}
+func (s *noopRunningService) SetRequestPolicy([]config.ModelAlias, []config.ModelAlias, string, int) {
+}
+func (s *noopRunningService) ApplyHotConfig(config.Config)         {}
+func (s *noopRunningService) ApplyChannelsAndHidden(config.Config) {}
+
+// TestUpdateRuntimeConfigDoesNotClearRunningCamoufoxSource 验证运行 Camoufox 后端时同时把后端改为 SpiderMonkey 并修改来源，不清空运行中的准备状态
+func TestUpdateRuntimeConfigDoesNotClearRunningCamoufoxSource(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, ".env")
+	exeName := "camoufox.exe"
+	cfDir := filepath.Join(dir, "cf-active")
+	if err := os.MkdirAll(cfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfExe := filepath.Join(cfDir, exeName)
+	if err := os.WriteFile(cfExe, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfDir, "application.ini"), []byte("[App]\nVersion=159.0-beta.44-stealth.2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 为测试用的浏览器提供最小字体目录，避免 Prepare 联网下载并写入工作区。
+	var fonts map[string]string
+	switch runtime.GOOS {
+	case "darwin":
+		fonts = map[string]string{"Resources/fonts/TwemojiMozilla.ttf": "stub", "Resources/fonts/a.ttf": "stub"}
+	case "linux":
+		fonts = map[string]string{"cf-active/fonts/groups.json": `{"readBy":{"win":["W"]}}`, "cf-active/fonts/W/a.ttf": "stub"}
+	}
+	for name, data := range fonts {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { camoufoxnative.ConfigureSource("", "") })
+	camoufoxnative.ConfigureSource(cfExe, "")
+	if got, err := camoufoxnative.Prepare(context.Background(), ""); err != nil || got != cfExe {
+		t.Fatalf("initial Prepare = %q, %v", got, err)
+	}
+
+	cfg := config.Default()
+	cfg.WAABackend = config.WAABackendCamoufox
+	cfg.CamoufoxPath = cfExe
+	if err := cfg.Save(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	pool := aistudio.NewAccountPool(nil, 1)
+	requests := newRequestRegistry()
+	admin := &runtimeAdmin{configPath: cfgPath, requests: requests, pool: pool, service: &trackedService{pool: pool}}
+	stateSvc := &noopRunningService{stubStateService: stubStateService{state: "RUNNING"}}
+	manager := &runtimeManager{
+		configPath:       cfgPath,
+		activeManagement: cfg,
+		requests:         requests,
+		logs:             &logOutput{dir: t.TempDir()},
+		current:          &runtimeGeneration{service: stateSvc, admin: admin, config: cfg},
+	}
+
+	value, err := admin.RuntimeConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.WAABackend = config.WAABackendSpiderMonkey
+	value.CamoufoxPath = ""
+	value.CamoufoxVersion = "159.0-beta.44-stealth.1"
+	if _, err := manager.UpdateRuntimeConfig(context.Background(), value); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := camoufoxnative.ReadyPath()
+	if err != nil || ready != cfExe {
+		t.Fatalf("saving spidermonkey+new source cleared running Camoufox ready state: ready=%q err=%v", ready, err)
 	}
 }

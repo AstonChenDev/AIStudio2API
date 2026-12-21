@@ -154,3 +154,71 @@ func TestLedgerTimeZoneChange(t *testing.T) {
 		t.Fatalf("原始记录 totals=%+v", report.Totals)
 	}
 }
+
+// 同一账户先被一个成员拒绝，另一个成员成功。重启恢复时需要区分两者的订阅状态与使用时间。
+func TestGroupMemberLedgerRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.db")
+	open := func() *Store {
+		store, err := Open(path, func(level, message string, args ...any) {
+			if level == "ERROR" {
+				t.Errorf("%s %v", message, args)
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	const account = "a@example.test"
+	const denied = "AI Studio GenerateContent 返回 HTTP 403、协议错误码 7: Your Google AI subscription does not include access to this model."
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	at := now.Add(-time.Second)
+	store := open()
+	store.Record(Row{
+		ID: "group", Time: at, Model: "neon", ModelGroup: "daily", Account: account, Channel: "playground", State: "completed", Status: 200,
+		Attempts: []api.RequestAttempt{{Account: account, Model: "flash", Channel: "playground", Error: denied}},
+		UpstreamCalls: []api.UpstreamCall{
+			{Account: account, Model: "flash", Channel: "playground", State: "failed"},
+			{Account: account, Model: "neon", Channel: "playground", State: "completed"},
+		},
+		HasBreakdown: true, InputAudioTokens: 11, OutputImageTokens: 17, OutputImageCount: 2, Searched: true,
+	})
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = open()
+	defer store.Close()
+	history, err := store.SubscriptionHistory(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 {
+		t.Errorf("subscription history=%+v", history)
+	}
+	for _, h := range history {
+		if (h.Model == "flash") != h.DeniedAt.Equal(at) || (h.Model == "neon") != h.SucceededAt.Equal(at) {
+			t.Errorf("member history=%+v", h)
+		}
+	}
+	seed, err := store.AccountUsageSeed(t.Context(), at.Add(-time.Minute))
+	if err != nil || len(seed.Entries) != 2 || seed.QuotaDayRequests[account] != 2 {
+		t.Errorf("seed=%+v err=%v", seed, err)
+	}
+	page, err := store.Records(t.Context(), api.UsageRecordQuery{From: at, To: now, Limit: 1})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ModelGroup != "daily" || page.Items[0].Model != "neon" {
+		t.Fatalf("records=%+v err=%v", page, err)
+	}
+	from, to := localDay(at.UnixMilli())
+	for _, source := range []source{fromRequests, fromHours, fromDays} {
+		var entries int
+		err = store.scan(t.Context(), segment{from: from, to: to, source: source}, nil, func(v *entry) {
+			entries++
+			if v.inputAudioTokens != 11 || v.outputImageTokens != 17 || v.outputImageCount != 2 || v.searches != 1 || v.capacityRejected != 0 || v.breakdown != 1 {
+				t.Errorf("source %v entry=%+v", source, v)
+			}
+		})
+		if entries != 1 || err != nil {
+			t.Fatalf("source %v entries=%d err=%v", source, entries, err)
+		}
+	}
+}

@@ -163,7 +163,7 @@ With `WAA_BACKEND=camoufox`, the program downloads Camoufox for the current plat
 
 - The download goes through the first proxy in `PROXY`, or the system proxy when it is unset
 - When the download is interrupted or receives no data for 30 seconds, the console shows the reason and offers a retry, which resumes from the downloaded part
-- `CAMOUFOX_PATH` selects an existing executable of the same version; for a different version the console names the required version. On Linux and macOS, the Windows fingerprint font pack (`runtime/camoufox-win-fonts/`) is downloaded or reused on the first Camoufox sign-in, verification, or `WAA_BACKEND=camoufox` startup
+- `CAMOUFOX_PATH` (executable file or installation directory) and `CAMOUFOX_VERSION` (a browser release tag from `Mag1cFall/camoufox`) override the managed Camoufox build; when both are set, `CAMOUFOX_PATH` takes precedence. Account fingerprints always follow the built-in version, so other versions show a mismatch warning in the console and logs and are not recommended, and features requiring missing custom patches fail with a clear error when used. On Linux and macOS, the Windows fingerprint font pack (`runtime/camoufox-win-fonts/`) is downloaded or reused on the first Camoufox sign-in, verification, or `WAA_BACKEND=camoufox` startup
 
 ### Method 2: macOS and Linux Desktop App
 
@@ -717,7 +717,8 @@ Process environment variables override the same keys in `.env`, and those settin
 | `MAX_HIGH_DEMAND_SWITCHES` | `shared` | Maximum account switches within one request after Google returns 503 (the model is experiencing high demand): `shared`, `0`, or a positive integer |
 | `UPSTREAM_CHANNELS` | `playground` | Upstream channels for generation requests, `playground` and `build` comma separated; `build` is the legacy channel whose generation upstream has disabled |
 | `MODEL_MAPPING` | empty | Client model names mapped to catalog models, each item `alias:model ID`, comma separated |
-| `MODEL_FAILOVER` | empty | Fallback model after the source model exhausts its account retries, each item `source model:fallback model`, comma separated |
+| `MODEL_GROUPS` | empty | Example `daily:gemini-3.8-flash\|gemini-4-neon`. Group requests try eligible members in order on the same account before switching accounts. Responses and records identify the actual model |
+| `MODEL_FAILOVER` | empty | Comma-separated `source model or group:fallback model` pairs. Group requests match only the group name. One fallback is allowed before streaming begins. Both attempts contribute to latency |
 | `MODEL_FAILOVER_MODE` | `final` | `final` switches after all source-model retries; `first` switches after the first failover-eligible source-model failure |
 | `MODEL_CHANNELS` | empty | Limit a model to one channel, each item `model ID:playground` or `model ID:build`; also selectable in model details on the Model catalog page |
 | `MODEL_ACCOUNTS` | empty | Accounts a model may use, each item `model ID:account\|account`; models not listed can use every account. Also selectable in model details on the Model catalog page |
@@ -750,6 +751,8 @@ Process environment variables override the same keys in `.env`, and those settin
 | `WAA_BACKEND` | `spidermonkey` | Where WAA runs: `spidermonkey` or `camoufox` |
 | `CAMOUFOX_HEADED` | `false` | Camoufox backend only: `true` opens real visible browser windows for workers to inspect pages live and troubleshoot; falls back to headless with a log notice when no graphical display is available (headless Linux or Docker) |
 | `CAMOUFOX_BROWSER_MODE` | `isolated` | Camoufox backend only: `isolated` runs one browser per account (default); `shared` runs multiple accounts isolated in one shared browser (faster startup and lower memory with 3+ accounts, slower responses when multiple requests run at the same time); both modes work with `CAMOUFOX_HEADED=true` |
+| `CAMOUFOX_PATH` | empty | Custom Camoufox executable file or installation directory (empty uses the managed directory); takes precedence over `CAMOUFOX_VERSION`, takes effect after stopping and starting the generation service |
+| `CAMOUFOX_VERSION` | empty | Browser release tag from `Mag1cFall/camoufox` to download into `runtime/camoufox-versions/<version>/` (empty uses the built-in version); takes effect after stopping and starting the generation service |
 | `MEDIA_OUTPUT` | `inline` | How Chat Completions and Messages include generated images and audio: `inline` or `url` |
 | `MEDIA_BASE_URL` | empty | Service address used in media URLs, such as `https://ai.example.com`; empty uses the address of each request and follows `X-Forwarded-Proto` behind a reverse proxy |
 | `IMAGE_COS_BUCKET`, `IMAGE_COS_REGION` | empty | Full private bucket name including APPID and COS region. Restart the application after changing these settings. |

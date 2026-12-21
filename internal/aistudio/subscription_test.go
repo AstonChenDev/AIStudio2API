@@ -66,7 +66,8 @@ func TestSubscriptionDenialIsolationAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().UTC()
+	// 固定为同一时刻，复现取租约与后续拒绝落在同一个时钟刻度的情况。
+	at := l.CheckedAt()
 	until, err := l.MarkSubscriptionDenied("models/image-alias", at)
 	if err != nil || !until.Equal(at.Add(24*time.Hour)) || !l.CoolingDown("image") {
 		t.Fatal(until, err)

@@ -490,8 +490,12 @@ type accountProgress struct {
 
 // AccountSelection 描述账户调度所需的能力或粘性条件
 type AccountSelection struct {
-	ModelID           string
-	ModelAccessScope  string
+	ModelID string
+	// Models 是模型组按优先级排列的各成员选号配置；非空时逐成员判断可见性、账户/通道限定与冷却
+	Models           []AccountSelection
+	ModelAccessScope string
+	// GoogleSearch 为 true 时额外检查账户级搜索额度冷却
+	GoogleSearch      bool
 	Method            string
 	Capability        string
 	AccountID         string
@@ -733,7 +737,12 @@ type AccountLease struct {
 	modelAccessGeneration uint64
 	checkedAt             time.Time
 	refreshRuntime        bool
-	channel               Channel
+	// channel 是租约本次使用的上游通道
+	channel Channel
+	// modelID 是模型组选号时实际选中的模型 ID
+	modelID string
+	// googleSearch 表示本次请求使用 Google Search，CoolingDown 检查时一并核对搜索额度冷却
+	googleSearch bool
 	// ignoreQuotaCooldown 表示租约在全部账户冷却时取自套餐限额或每日限额冷却中的账户，这两种冷却不阻止它发送
 	ignoreQuotaCooldown bool
 	planRecheckModel    string
@@ -1722,10 +1731,27 @@ func (p *AccountPool) refreshAndValidateLease(
 			return false, ErrResourceNotFound
 		}
 	}
+	isGroup := len(selection.Models) > 0
+	if isGroup {
+		var matched AccountSelection
+		found := false
+		for _, opt := range selectionOptions(selection) {
+			if opt.ModelID == lease.modelID {
+				matched = opt
+				found = true
+				break
+			}
+		}
+		if !found || !p.modelAllowedForAccountLocked(account, matched) {
+			return false, nil
+		}
+		// 文件绑定只固定账户，仍须按实际成员复核冷却、订阅和到期探测。
+		selection = matched
+	}
 	if selection.ModelID != "" && !p.channelSupportsLocked(account, lease.Channel(), selection) {
 		return false, nil
 	}
-	if selection.ResourceID == "" && !selection.anyState {
+	if (isGroup || selection.ResourceID == "") && !selection.anyState {
 		if _, active := selectionCooldown(account, lease.CooldownScope(selectionAccessScope(selection)), selection, time.Now()); active {
 			return false, nil
 		}
@@ -1755,10 +1781,14 @@ func (p *AccountPool) noEligibleErrorLocked(selection AccountSelection) error {
 	if len(p.accounts) == 0 {
 		return errNoAccounts
 	}
-	selection.ModelID = strings.TrimPrefix(strings.TrimSpace(selection.ModelID), "models/")
-	scope, bound := p.modelScopeLocked(selection.ModelID)
-	if err := p.scopedModelAccessErrorLocked(selection, scope, bound); err != nil {
-		return err
+	var scope []string
+	var bound bool
+	if len(selection.Models) == 0 {
+		selection.ModelID = strings.TrimPrefix(strings.TrimSpace(selection.ModelID), "models/")
+		scope, bound = p.modelScopeLocked(selection.ModelID)
+		if err := p.scopedModelAccessErrorLocked(selection, scope, bound); err != nil {
+			return err
+		}
 	}
 	var reasons []string
 	var states []AccountState
@@ -1766,7 +1796,7 @@ func (p *AccountPool) noEligibleErrorLocked(selection AccountSelection) error {
 		if account.Config.Enabled && account.State == AccountReady || bound && !slices.Contains(scope, account.ID) {
 			continue
 		}
-		if selection.ModelID != "" && !p.accountSupportsAnyChannelLocked(account, selection) {
+		if (len(selection.Models) > 0 || selection.ModelID != "") && !p.accountSupportsAnyChannelLocked(account, selection) {
 			continue
 		}
 		reasons = append(reasons, accountStateReason(account))
@@ -1836,6 +1866,24 @@ func (p *AccountPool) markStaleAccountUnavailable(account *Account) {
 }
 
 func (p *AccountPool) validateSelectionLocked(selection AccountSelection) error {
+	if len(selection.Models) > 0 {
+		var firstErr error
+		for _, opt := range selectionOptions(selection) {
+			if opt.AccountID == "" && opt.ResourceID == "" {
+				if scope, bound := p.modelScopeLocked(opt.ModelID); bound {
+					opt.AllowedAccountIDs = narrowedAccounts(opt.AllowedAccountIDs, scope)
+				}
+			}
+			err := p.validateSelectionLocked(opt)
+			if err == nil {
+				return nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+		return firstErr
+	}
 	modelID := strings.TrimPrefix(strings.TrimSpace(selection.ModelID), "models/")
 	if modelID == "" {
 		return nil
@@ -1897,6 +1945,19 @@ func (p *AccountPool) AcquireResource(ctx context.Context, resourceID string) (*
 // Account 返回当前租约持有的账户
 func (l *AccountLease) Account() *Account {
 	return l.account
+}
+
+// GoogleSearch 返回本次租约选中的请求是否启用了 Google 搜索
+func (l *AccountLease) GoogleSearch() bool {
+	return l != nil && l.googleSearch
+}
+
+// ModelID 返回本次租约选中的模型 ID，未指定模型或租约为空时返回空
+func (l *AccountLease) ModelID() string {
+	if l == nil {
+		return ""
+	}
+	return l.modelID
 }
 
 // ModelAccessGeneration 返回租约开始时的模型资格目录版本号
@@ -1965,7 +2026,7 @@ func (l *AccountLease) CoolingDown(modelID string) bool {
 		return true
 	}
 	_, active := selectionCooldown(account, scope, AccountSelection{
-		IgnoreQuotaCooldown: l.ignoreQuotaCooldown, RequestSize: l.requestSize,
+		IgnoreQuotaCooldown: l.ignoreQuotaCooldown, RequestSize: l.requestSize, GoogleSearch: l.googleSearch,
 		PlanRecheck: l.PlanRecheck() && scope == l.planRecheckModel,
 	}, time.Now())
 	return active
@@ -2952,7 +3013,8 @@ func (p *AccountPool) MarkModelAccessVerifiedIfGeneration(
 		canonicalModelID := canonicalAccountModelID(account, modelID)
 		current := runtimeState.ModelAccess[canonicalModelID]
 		runtimeChanged := false
-		if blocked := runtimeState.ModelAccess[subKey]; blocked.State == subscriptionDenied && !blocked.CheckedAt.After(checkedAt) {
+		// checkedAt 是租约取得时间。系统时钟粒度内它可能与后续拒绝相同，只有更晚取得的租约才能解除排除。
+		if blocked := runtimeState.ModelAccess[subKey]; blocked.State == subscriptionDenied && checkedAt.After(blocked.CheckedAt) {
 			runtimeState.ModelAccess[subKey] = ModelAccess{CheckedAt: checkedAt.UTC()}
 			runtimeChanged, changed = true, true
 		}
@@ -3942,7 +4004,11 @@ func (p *AccountPool) classifyCandidatesLocked(
 		return AccountCandidateGroups{}, errNoAccounts
 	}
 	modelID := selection.ModelID
-	if modelID != "" {
+	if len(selection.Models) > 0 {
+		if err := p.validateSelectionLocked(selection); err != nil {
+			return AccountCandidateGroups{}, err
+		}
+	} else if modelID != "" {
 		if !p.hasModelCatalogLocked() {
 			return AccountCandidateGroups{}, ErrNoEligibleAccount
 		}
@@ -3974,7 +4040,7 @@ func (p *AccountPool) classifyCandidatesLocked(
 		if !account.Config.Enabled || account.State != AccountReady {
 			continue
 		}
-		if modelID != "" && !p.accountSupportsAnyChannelLocked(account, selection) {
+		if (len(selection.Models) > 0 || modelID != "") && !p.accountSupportsAnyChannelLocked(account, selection) {
 			continue
 		}
 		if exclusions.block(account, modelID, now) {
@@ -3983,18 +4049,25 @@ func (p *AccountPool) classifyCandidatesLocked(
 		groups.Eligible = true
 		if cooldown, active := p.accountChannelCooldownLocked(account, selection, now); active {
 			if !selection.PlanRecheck && selection.Method == "generateContent" && selection.RequestSize > 0 &&
-				selection.ResourceID == "" && selection.ModelAccessScope == "" &&
-				account.canRecheckPlanLocked(modelID, now) &&
-				slices.Contains(p.selectionChannelsLocked(selection), ChannelPlayground) &&
-				p.channelSupportsLocked(account, ChannelPlayground, selection) {
-				groups.PlanRecheckIDs = append(groups.PlanRecheckIDs, account.ID)
+				selection.ResourceID == "" && selection.ModelAccessScope == "" {
+				if len(selection.Models) > 0 {
+					probe := selection
+					probe.PlanRecheck = true
+					if _, ch, _, _, _ := p.accountOptionPickLocked(account, probe, now, true); ch == ChannelPlayground {
+						groups.PlanRecheckIDs = append(groups.PlanRecheckIDs, account.ID)
+					}
+				} else if account.canRecheckPlanLocked(modelID, now) &&
+					slices.Contains(p.selectionChannelsLocked(selection), ChannelPlayground) &&
+					p.channelSupportsLocked(account, ChannelPlayground, selection) {
+					groups.PlanRecheckIDs = append(groups.PlanRecheckIDs, account.ID)
+				}
 			}
 			if groups.EarliestCooldown.Until.IsZero() || cooldown.Until.Before(groups.EarliestCooldown.Until) {
 				groups.EarliestCooldown = cooldown
 			}
 			continue
 		}
-		if selection.PlanRecheck && !account.canRecheckPlanLocked(modelID, now) {
+		if selection.PlanRecheck && len(selection.Models) == 0 && !account.canRecheckPlanLocked(modelID, now) {
 			continue
 		}
 		_, isWarm := warm[account.ID]
@@ -4026,6 +4099,9 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 	indices, err := p.selectionIndicesLocked(selection)
 	if err != nil {
 		return nil, time.Time{}, false, err
+	}
+	if len(selection.Models) > 0 {
+		return p.tryAcquireGroupLocked(indices, selection, now, noQueue)
 	}
 	waitable := false
 	var earliest time.Time
@@ -4117,56 +4193,191 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 		if candidate.channel != selection.PreferredChannel && p.preferredChannelOpenLocked(account, selection, now) {
 			continue
 		}
-		refreshRuntime := false
-		if account.active == 0 {
-			leaseLock, err := acquireAccountFileLease(account.StoragePath)
-			if errors.Is(err, ErrAccountLeased) {
-				pollAt := now.Add(externalLeasePoll)
-				if earliest.IsZero() || pollAt.Before(earliest) {
-					earliest = pollAt
-				}
-				continue
-			}
-			if err != nil {
-				return nil, time.Time{}, false, err
-			}
-			account.leaseLock = leaseLock
-			refreshRuntime = leaseLock != nil
+		lease, err := p.checkoutLeaseLocked(account, selection, candidate.channel, now, &earliest)
+		if err != nil {
+			return nil, time.Time{}, false, err
 		}
-		account.active++
-		decision := selection.Method == decisionMethod
-		if decision {
-			account.activeDecisions++
+		if lease != nil {
+			return lease, time.Time{}, true, nil
 		}
-		var planRecheckModel string
-		if selection.PlanRecheck {
-			planRecheckModel = selection.ModelID
-			if account.planRecheckAfter == nil {
-				account.planRecheckAfter = make(map[string]time.Time)
-			}
-			account.planRecheckAfter[selection.ModelID] = now.Add(rejectedSizeBackoff[0])
-		}
-		if proofPending {
-			account.pendingProofs++
-		}
-		if candidate.channel == ChannelAssistant {
-			account.assistantBusy = true
-		}
-		usedAt := now
-		if !usedAt.After(p.lastPickTime) {
-			usedAt = p.lastPickTime.Add(time.Nanosecond)
-		}
-		p.lastPickTime = usedAt
-		account.LastUsed = usedAt
-		p.recordSelectionUseLocked(selection, account, candidate.channel, usedAt)
-		return &AccountLease{
-			pool: p, account: account, authGeneration: account.authGeneration,
-			modelAccessGeneration: account.modelAccessGeneration, refreshRuntime: refreshRuntime, checkedAt: now.UTC(),
-			channel: candidate.channel, ignoreQuotaCooldown: selection.IgnoreQuotaCooldown, requestSize: selection.RequestSize,
-			decision: decision, proofPending: proofPending, planRecheckModel: planRecheckModel,
-		}, time.Time{}, true, nil
 	}
 	return nil, earliest, waitable, exclusions.err(selection.ModelID)
+}
+
+// tryAcquireGroupLocked 对模型组按账户顺序逐个调用 accountOptionPickLocked 选择首个可用且受支持的 (member, channel)
+// 文件绑定只固定账户，不跳过该账户内的成员冷却判断；确定候选后按成员自身的 Drive、额度余量与账户偏好排序，租约冲突时继续尝试后续候选
+func (p *AccountPool) tryAcquireGroupLocked(indices []int, selection AccountSelection, now time.Time, noQueue bool) (*AccountLease, time.Time, bool, error) {
+	waitable := false
+	var earliest time.Time
+	withoutDrive := 0
+	ordered := slices.Clone(indices)
+	if p.routingStrategy == "round-robin" && len(ordered) > 1 {
+		sort.SliceStable(ordered, func(left, right int) bool {
+			leftAcc := p.accounts[ordered[left]]
+			rightAcc := p.accounts[ordered[right]]
+			if diff := compareLastUsed(leftAcc.LastUsed, rightAcc.LastUsed); diff != 0 {
+				return diff < 0
+			}
+			return leftAcc.ID < rightAcc.ID
+		})
+	}
+	type pickedCandidate struct {
+		index   int
+		account *Account
+		opt     AccountSelection
+		channel Channel
+	}
+	var eligible []pickedCandidate
+	for _, index := range ordered {
+		account := p.accounts[index]
+		if !selection.anyState && (!account.Config.Enabled || account.State != AccountReady) {
+			continue
+		}
+		pickedOpt, ch, cd, supported, driveSkipped := p.accountOptionPickLocked(account, selection, now, !selection.anyState)
+		if !supported {
+			if driveSkipped {
+				withoutDrive++
+			}
+			continue
+		}
+		waitable = true
+		if ch == "" {
+			if earliest.IsZero() || cd.Until.Before(earliest) {
+				earliest = cd.Until
+			}
+			continue
+		}
+		if selection.PlanRecheck && (!noQueue || selection.Method != "generateContent" || selection.ResourceID != "" ||
+			selection.ModelAccessScope != "" || selection.RequestSize <= 0) {
+			continue
+		}
+		used, limit := p.slotUsageLocked(account, pickedOpt.Method)
+		if noQueue && pickedOpt.Method == "generateContent" && account.pendingProofs > 0 {
+			continue
+		}
+		if account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || used >= limit ||
+			ch == ChannelAssistant && account.assistantBusy {
+			continue
+		}
+		eligible = append(eligible, pickedCandidate{index: index, account: account, opt: pickedOpt, channel: ch})
+	}
+	if len(eligible) == 0 {
+		if !waitable && withoutDrive > 0 {
+			return nil, time.Time{}, false, ErrNoDriveAccount
+		}
+		return nil, earliest, waitable, nil
+	}
+	if len(eligible) > 1 {
+		preferredRank := func(account *Account, opt AccountSelection) int {
+			preferred := opt.PreferredAccountIDs
+			if len(preferred) == 0 && opt.PreferredAccountID != "" {
+				preferred = []string{opt.PreferredAccountID}
+			}
+			if len(preferred) == 0 {
+				return len(p.accounts) + 1
+			}
+			for i, id := range preferred {
+				if account.ID == id {
+					if opt.PreferIdlePage && !accountHasIdlePageLocked(account) {
+						return len(preferred)
+					}
+					return i
+				}
+			}
+			return len(preferred)
+		}
+		sort.SliceStable(eligible, func(left, right int) bool {
+			l, r := eligible[left], eligible[right]
+			if l.opt.IgnoreQuotaCooldown && r.opt.IgnoreQuotaCooldown {
+				lh := p.quotaHeadroomLocked(channelCandidate{index: l.index, channel: l.channel}, l.opt, now)
+				rh := p.quotaHeadroomLocked(channelCandidate{index: r.index, channel: r.channel}, r.opt, now)
+				if lh != rh {
+					return lh > rh
+				}
+			}
+			if l.opt.PreferDrive && r.opt.PreferDrive {
+				ld, rd := p.driveRankLocked(l.account, now), p.driveRankLocked(r.account, now)
+				if ld != rd {
+					return ld < rd
+				}
+			}
+			if selection.PreferVerified {
+				lv, rv := l.account.recentModelSuccess(l.opt.ModelID, now), r.account.recentModelSuccess(r.opt.ModelID, now)
+				if lv != rv {
+					return lv
+				}
+			}
+			lr, rr := preferredRank(l.account, l.opt), preferredRank(r.account, r.opt)
+			if lr != rr {
+				return lr < rr
+			}
+			return false
+		})
+	}
+	for _, cand := range eligible {
+		lease, err := p.checkoutLeaseLocked(cand.account, cand.opt, cand.channel, now, &earliest)
+		if err != nil {
+			return nil, time.Time{}, false, err
+		}
+		if lease != nil {
+			return lease, time.Time{}, true, nil
+		}
+	}
+	return nil, earliest, waitable, nil
+}
+
+// checkoutLeaseLocked 占用账户并发槽位与文件租约并返回 AccountLease，外部占用冲突时更新 earliest 并返回 nil
+func (p *AccountPool) checkoutLeaseLocked(account *Account, opt AccountSelection, ch Channel, now time.Time, earliest *time.Time) (*AccountLease, error) {
+	refreshRuntime := false
+	if account.active == 0 {
+		leaseLock, err := acquireAccountFileLease(account.StoragePath)
+		if errors.Is(err, ErrAccountLeased) {
+			pollAt := now.Add(externalLeasePoll)
+			if earliest.IsZero() || pollAt.Before(*earliest) {
+				*earliest = pollAt
+			}
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		account.leaseLock = leaseLock
+		refreshRuntime = leaseLock != nil
+	}
+	account.active++
+	decision := opt.Method == decisionMethod
+	if decision {
+		account.activeDecisions++
+	}
+	var planRecheckModel string
+	if opt.PlanRecheck {
+		planRecheckModel = opt.ModelID
+		if account.planRecheckAfter == nil {
+			account.planRecheckAfter = make(map[string]time.Time)
+		}
+		account.planRecheckAfter[opt.ModelID] = now.Add(rejectedSizeBackoff[0])
+	}
+	proofPending := opt.Method == "generateContent"
+	if proofPending {
+		account.pendingProofs++
+	}
+	if ch == ChannelAssistant {
+		account.assistantBusy = true
+	}
+	usedAt := now
+	if !usedAt.After(p.lastPickTime) {
+		usedAt = p.lastPickTime.Add(time.Nanosecond)
+	}
+	p.lastPickTime = usedAt
+	account.LastUsed = usedAt
+	p.recordSelectionUseLocked(opt, account, ch, usedAt)
+	return &AccountLease{
+		pool: p, account: account, authGeneration: account.authGeneration,
+		modelAccessGeneration: account.modelAccessGeneration, refreshRuntime: refreshRuntime, checkedAt: now.UTC(),
+		channel: ch, modelID: opt.ModelID, googleSearch: opt.GoogleSearch,
+		ignoreQuotaCooldown: opt.IgnoreQuotaCooldown, requestSize: opt.RequestSize,
+		decision: decision, planRecheckModel: planRecheckModel, proofPending: proofPending,
+	}, nil
 }
 
 // accountHasIdlePageLocked 非阻塞判断账户是否有空闲页面，无常驻 Worker 时按 active==0 判定；调用方须持有 pool.mu
@@ -4369,7 +4580,7 @@ func (p *AccountPool) selectionIndicesLocked(selection AccountSelection) ([]int,
 				continue
 			}
 		}
-		if (selection.RequireDrive || selection.RequireInteractionDrive && p.interactionModelRouteLocked(account, selection.ModelID)) && p.driveRankLocked(account, now) == driveRankUnavailable {
+		if len(selection.Models) == 0 && (selection.RequireDrive || selection.RequireInteractionDrive && p.interactionModelRouteLocked(account, selection.ModelID)) && p.driveRankLocked(account, now) == driveRankUnavailable {
 			withoutDrive++
 			continue
 		}
@@ -5417,11 +5628,16 @@ func (account *Account) canRecheckPlanLocked(modelID string, now time.Time) bool
 }
 
 // selectionCooldown 返回账户在全局或 scope 上对 selection 生效的冷却
+// GoogleSearch 为真时同时检查账户级搜索额度冷却键
 // IgnoreQuotaCooldown 为真时忽略权限拒绝、套餐限额与每日限额冷却，仅保留非权限拒绝 Fallback 与大小匹配的有效拒绝记录
 // 拒绝记录取 RejectedUntil 与冷却恢复的较早者；与 Fallback 并存时取较晚结束者
 func selectionCooldown(account *Account, scope string, selection AccountSelection, now time.Time) (CooldownState, bool) {
 	var selected CooldownState
-	for _, key := range []string{globalCooldownKey, scope} {
+	keys := []string{globalCooldownKey, scope}
+	if selection.GoogleSearch {
+		keys = append(keys, SearchCooldownScope)
+	}
+	for _, key := range keys {
 		if key == "" {
 			continue
 		}

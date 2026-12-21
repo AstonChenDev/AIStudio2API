@@ -259,7 +259,13 @@ const kpis = computed(() => {
     buckets.map(pick).filter((item): item is number => item !== null)
   const otherErrors = totals.failed - totals.rate_limited
   const first = totals.first_event
-  const failover = value.failover ?? { requests: 0, succeeded: 0, failed: 0, canceled: 0, avg_delay_ms: 0 }
+  const failover = value.failover ?? {
+    requests: 0,
+    succeeded: 0,
+    failed: 0,
+    canceled: 0,
+    avg_delay_ms: 0,
+  }
   const failoverRate = failover.requests > 0 ? failover.succeeded / failover.requests : null
   return [
     {
@@ -630,8 +636,13 @@ const statusOptions = computed(() =>
                 class="rounded border border-orange-500/20 bg-orange-500/10 px-2 py-1 text-gray-300"
               >
                 {{ pair.from }} → {{ pair.to }} ·
-                {{ pair.mode === 'first' ? t('settings.modelFailoverModeFirst') : t('settings.modelFailoverModeFinal') }} ·
-                {{ integer(pair.succeeded) }}/{{ integer(pair.requests) }} · {{ duration(pair.avg_delay_ms) }}
+                {{
+                  pair.mode === 'first'
+                    ? t('settings.modelFailoverModeFirst')
+                    : t('settings.modelFailoverModeFinal')
+                }}
+                · {{ integer(pair.succeeded) }}/{{ integer(pair.requests) }} ·
+                {{ duration(pair.avg_delay_ms) }}
               </span>
             </div>
             <UsageCharts

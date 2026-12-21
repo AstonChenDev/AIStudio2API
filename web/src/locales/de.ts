@@ -674,10 +674,12 @@ export const messages: Record<TranslationKey, string> = {
   'settings.modelMapping': 'Modellzuordnung',
   'settings.modelMappingHelp': 'Anfragen für den Modellnamen links verwenden das Modell rechts',
   'settings.modelFailover': 'Modell-Failover',
-  'settings.modelFailoverHelp': 'Das rechte Modell wird erst verwendet, wenn alle Kontowiederholungen des Quellmodells fehlschlagen',
+  'settings.modelFailoverHelp':
+    'Links ein Modell oder eine Gruppe auswählen, rechts das Ersatzmodell. Der Zeitpunkt wird unten festgelegt. Für Gruppen gilt nur die Regel des Gruppennamens.',
   'settings.addModelFailover': 'Failover hinzufügen',
   'settings.modelFailoverMode': 'Zeitpunkt des Failovers',
-  'settings.modelFailoverModeHelp': 'Nach dem ersten Fehler oder erst nach allen Wiederholungen des Quellmodells wechseln',
+  'settings.modelFailoverModeHelp':
+    'Nach dem ersten Fehler oder erst nach allen Wiederholungen des Quellmodells wechseln',
   'settings.modelFailoverModeFinal': 'Nach endgültigem Fehler',
   'settings.modelFailoverModeFirst': 'Nach erstem Fehler',
   'settings.modelChannels': 'Modellkanäle',
@@ -821,6 +823,8 @@ export const messages: Record<TranslationKey, string> = {
   'pg.branchOf': 'Zweig von {title}',
   'pg.camera': 'Kamera',
   'pg.cameraDenied': 'Kein Zugriff auf die Kamera',
+  'pg.attachmentMissing':
+    'Dieser Anhang ist nicht mehr verfügbar. Bitte laden Sie ihn erneut hoch.',
   'pg.capture': 'Aufnehmen',
   'pg.categoryAgents': 'Agents',
   'pg.categoryAll': 'Alle',
@@ -2475,7 +2479,8 @@ export const messages: Record<TranslationKey, string> = {
   'usage.otherErrors': 'Andere Fehler',
   'usage.successRate': 'Erfolgsquote',
   'usage.failover': 'Modell-Failover',
-  'usage.failoverHelp': 'Anfragen, die nach einem Fehler des Quellmodells auf ein Ersatzmodell wechselten',
+  'usage.failoverHelp':
+    'Anfragen, die nach einem Fehler des Quellmodells auf ein Ersatzmodell wechselten',
   'usage.failoverSuccess': 'Erfolgreich',
   'usage.failoverDelay': 'Ø zusätzlich',
   'usage.failoverRoutes': 'Failover-Routen',
@@ -2580,7 +2585,6 @@ export const messages: Record<TranslationKey, string> = {
   'quota.help':
     'Die Zählung und das Tageslimit beginnen um Mitternacht pazifischer Zeit neu. Die Schätzung beruht auf Anbieterantworten. Trotz Tariflimit können Anfragen gelingen. Ohne Warteschlange und freien regulären Platz kann jede Anfrage nach Ablauf der Wartezeit ein begrenztes Konto versuchen.',
   'quota.quotaDay': 'Kontingenttag ab {start}; Tageslimits zurück {reset} ({relative})',
-  'quota.accounts': '{total} Konten, {usable} können Anfragen annehmen',
   'quota.legend': 'Legende',
   'quota.view': 'Ansicht',
   'quota.byModel': 'Nach Modell',
@@ -2597,8 +2601,6 @@ export const messages: Record<TranslationKey, string> = {
   'quota.statusUnavailable': 'Nicht verfügbar',
   'quota.barHelp':
     'Verfügbar {available} · Im Cooldown {cooling} · Begrenzt {limited} · Ausgeschöpft {exhausted} · Nicht verfügbar {unavailable}',
-  'quota.recoversAt': 'Zurück {time}',
-  'quota.accountToday': 'Heute {count} Anfragen',
   'quota.othersAvailable': '{count} weitere Konten verfügbar',
   'quota.othersUnavailable': '{count} Konten nicht verfügbar ({states})',
   'quota.othersModels': '{count} weitere Modelle verfügbar',
@@ -2608,7 +2610,7 @@ export const messages: Record<TranslationKey, string> = {
   'quota.idle': 'Heute noch keine Anfragen und keine Konten im Cooldown oder ausgeschöpft',
   'quota.noAccounts':
     'Noch keine Konten. Nach dem Hinzufügen zeigt diese Ansicht, wie viele Konten jedem Modell heute noch zur Verfügung stehen',
-  'quota.pairsFailed': 'Heutige Nutzung konnte nicht geladen werden: {detail}',
+  'quota.runwayApprox': 'ca. {duration}',
   'quota.showQuotaDay': 'Zeitraum dieser Seite auf den Kontingenttag setzen',
   'app.panelCrashed':
     'Auf dieser Seite ist ein Fehler aufgetreten. Wechseln Sie die Seite oder laden Sie den Browser neu und versuchen Sie es erneut',
@@ -2917,4 +2919,55 @@ export const messages: Record<TranslationKey, string> = {
   'access.ep.liveStandard':
     'Standard-Live-WebSocket der Gemini API für die offiziellen SDKs öffnen',
   'access.ep.robotics': 'Gemini-Robotics-WebSocket-Stream öffnen',
+  'settings.modelGroups': 'Modellgruppen',
+  'settings.addModelGroup': 'Modellgruppe hinzufügen',
+  'quota.todayUsed': 'Heute',
+  'quota.estRemaining': 'Gesch. Rest',
+  'channel.search': 'Suche',
+  'quota.reqCount': '{count} Anfr.',
+  'settings.camoufoxMismatch':
+    'Weicht von der integrierten Version (Firefox {major}) ab; nicht empfohlen',
+  'settings.camoufoxUnavailableCount': '{count} Funktionen nicht verfügbar',
+  'settings.camoufoxImpactShared': 'Der gemeinsame Browsermodus ist nicht verfügbar',
+  'settings.camoufoxImpactIdle': 'Die CPU-Einsparung im Leerlauf greift nicht',
+  'settings.camoufoxImpactAntidetect': '{count} Anti-Erkennungs-Korrekturen fehlen',
+  'settings.camoufoxNotRecommended': 'Nicht empfohlen',
+  'settings.camoufoxSharedUnavailable':
+    'Die gewählte Camoufox-Version unterstützt keinen gemeinsamen Browser. Wechsle zurück zur integrierten Version oder nutze einen Browser pro Konto',
+  'settings.modelGroupsHelp':
+    'Der Gruppenname lässt sich direkt als Modell aufrufen, z. B. die Gruppe daily-pool mit gemini-3.8-flash und gemini-4-hydrogen per model=daily-pool. Mitglieder werden der Reihe nach genutzt: das nächste erst, wenn das vorige auf dem aktuellen Konto ausgeschöpft ist, und das Konto wechselt erst, wenn alle ausgeschöpft sind. Antworten nennen das tatsächlich genutzte Modell. Gilt nach dem Speichern für neue Anfragen',
+  'settings.camoufoxSource': 'Camoufox-Version',
+  'settings.camoufoxSourceHelp':
+    'Standardmäßig wird die integrierte Version verwendet; sie entspricht der offiziellen Website und ist mit dieser Version getestet. Du kannst auf eine Kopie auf diesem Computer, einen eigenen Pfad oder eine andere heruntergeladene Version wechseln; andere Versionen als die integrierte werden nicht empfohlen. Mit „Integriert“ wechselst du zurück. Gilt nach Stoppen und Neustarten des Generierungsdienstes',
+  'settings.camoufoxSourceBuiltin': 'Integriert',
+  'settings.camoufoxSourceLocal': 'Lokal',
+  'settings.camoufoxSourcePath': 'Pfad',
+  'settings.camoufoxSourceDownload': 'Download',
+  'settings.camoufoxUsingBuiltin': 'Verwendet integrierte Version {version}',
+  'settings.camoufoxUsingPath': 'Verwendet {path}',
+  'settings.camoufoxUsingVersion': 'Verwendet heruntergeladene Version {version}',
+  'settings.camoufoxLocalEmpty': 'Kein Camoufox auf diesem Computer gefunden',
+  'settings.camoufoxLoadFailed': 'Laden fehlgeschlagen: {detail}',
+  'settings.camoufoxPathPlaceholder': 'Camoufox-Programmdatei oder ihr Ordner',
+  'settings.camoufoxVersionPick': 'Version wählen',
+  'settings.camoufoxVersionManual': 'Versions-Tag, z. B. 159.0-beta.44-stealth.2',
+  'settings.camoufoxTagBuiltin': 'Integriert',
+  'settings.camoufoxTagInstalled': 'Heruntergeladen',
+  'settings.camoufoxTagOtherMajor': 'Firefox {major}',
+  'quota.dailyCap': 'Tageslimit je Konto',
+  'quota.pairsFailed': 'Heutige Nutzung konnte nicht geladen werden',
+  'quota.quotasFailed': 'Tageslimits und Schätzungen konnten nicht geladen werden',
+  'quota.capUp': 'Zuletzt {pct} über dem Üblichen',
+  'quota.capDrop': 'Zuletzt {pct} unter dem Üblichen',
+  'settings.groupNamePlaceholder': 'Gruppenname, von Clients als Modellname verwendet',
+  'settings.addGroupModel': 'Modell hinzufügen',
+  'quota.usableAccounts': '{usable} von {total} Konten können Anfragen annehmen',
+  'quota.todayUsedHelp': 'Erfolgreiche Anfragen und Eingabe-Tokens seit Beginn des Kontingenttags',
+  'quota.estRemainingHelp':
+    'Erfolgreiche Anfragen, die der Pool heute noch senden kann, geschätzt als Tageslimit je Konto minus heutige Nutzung. Die zweite Zeile zeigt, wie lange das beim Tempo der letzten Stunde reicht. Aufgeklappte Zeilen zeigen einzelne Konten.',
+  'quota.dailyCapHelp':
+    'Erfolgreiche Anfragen und Eingabe-Tokens, die ein Konto pro Tag nutzen kann, geschätzt aus früheren Tagen, an denen Konten ausgeschöpft waren. Das Etikett zeigt die letzte Änderung gegenüber dem üblichen Limit.',
+  'settings.moveEarlier': 'Nach vorne',
+  'settings.moveLater': 'Nach hinten',
+  'settings.removeModelGroup': 'Modellgruppe löschen',
 }

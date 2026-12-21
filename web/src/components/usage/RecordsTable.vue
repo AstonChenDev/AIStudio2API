@@ -393,7 +393,8 @@ function latencyWidth(milliseconds: number): number {
                   v-if="record.failover_to"
                   class="ml-1.5 inline-block rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-300"
                   :title="`${record.failover_from} → ${record.failover_to}`"
-                >{{ t('usage.failover') }}</span>
+                  >{{ t('usage.failover') }}</span
+                >
                 <span class="ml-1.5 text-gray-500 tabular-nums">{{ record.status }}</span>
               </td>
               <template v-for="column in shownColumns" :key="column">

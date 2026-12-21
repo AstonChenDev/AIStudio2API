@@ -110,7 +110,7 @@ func (store *Store) AccountUsageSeed(ctx context.Context, quotaDayStart time.Tim
 					for _, call := range calls {
 						if acc := strings.TrimSpace(call.Account); acc != "" {
 							seed.QuotaDayRequests[acc]++
-							recordLast(acc, model, call.Channel, rowTime)
+							recordLast(acc, upstreamCallModel(call, model), call.Channel, rowTime)
 						}
 					}
 				}

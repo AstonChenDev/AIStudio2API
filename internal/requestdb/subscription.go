@@ -1,6 +1,7 @@
 package requestdb
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strings"
@@ -70,7 +71,8 @@ AND ((status=200 AND state='completed' AND account!='') OR length(attempts)>2 OR
 		}
 		for _, attempt := range failed {
 			if !attempt.Superseded && aistudio.RecordedSubscriptionDenial(attempt.Error) {
-				record(attempt.Account, model, at, false)
+				// 模型组和故障转移可能在同一请求中切换模型，旧记录缺少成员字段时沿用请求模型。
+				record(attempt.Account, cmp.Or(strings.TrimSpace(attempt.Model), model), at, false)
 			}
 		}
 	}

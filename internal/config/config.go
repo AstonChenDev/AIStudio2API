@@ -68,6 +68,7 @@ var configFields = []configField{
 	textField("MODEL_MAPPING", func(c *Config) *string { return &c.ModelMapping }, strings.TrimSpace),
 	textField("MODEL_FAILOVER", func(c *Config) *string { return &c.ModelFailover }, strings.TrimSpace),
 	textField("MODEL_FAILOVER_MODE", func(c *Config) *string { return &c.ModelFailoverMode }, lowerTrim),
+	textField("MODEL_GROUPS", func(c *Config) *string { return &c.ModelGroups }, strings.TrimSpace),
 	textField("MODEL_CHANNELS", func(c *Config) *string { return &c.ModelChannels }, strings.TrimSpace),
 	textField("MODEL_ACCOUNTS", func(c *Config) *string { return &c.ModelAccounts }, strings.TrimSpace),
 	textField("HIDE_MODELS", func(c *Config) *string { return &c.HideModels }, strings.TrimSpace),
@@ -76,6 +77,8 @@ var configFields = []configField{
 	textField("WAA_BACKEND", func(c *Config) *string { return &c.WAABackend }, lowerTrim),
 	boolField("CAMOUFOX_HEADED", func(c *Config) *bool { return &c.CamoufoxHeaded }),
 	textField("CAMOUFOX_BROWSER_MODE", func(c *Config) *string { return &c.CamoufoxBrowserMode }, lowerTrim),
+	textField("CAMOUFOX_PATH", func(c *Config) *string { return &c.CamoufoxPath }, strings.TrimSpace),
+	textField("CAMOUFOX_VERSION", func(c *Config) *string { return &c.CamoufoxVersion }, strings.TrimSpace),
 	textField("MEDIA_OUTPUT", func(c *Config) *string { return &c.MediaOutput }, lowerTrim),
 	textField("MEDIA_BASE_URL", func(c *Config) *string { return &c.MediaBaseURL }, strings.TrimSpace),
 	textField("IMAGE_COS_BUCKET", func(c *Config) *string { return &c.ImageCOS.Bucket }, strings.TrimSpace),
@@ -250,6 +253,7 @@ type Config struct {
 	FileSharingVideos bool
 	UpstreamChannels  []string
 	ModelMapping      string
+	ModelGroups       string
 	// ModelFailover 是模型完成自身所有账户重试后使用的一层备用模型映射。
 	ModelFailover string
 	// ModelFailoverMode 是故障转移时机，final 等源模型重试耗尽，first 在首次可转移失败后切换。
@@ -259,6 +263,8 @@ type Config struct {
 	WAABackend          string
 	CamoufoxHeaded      bool
 	CamoufoxBrowserMode string
+	CamoufoxPath        string
+	CamoufoxVersion     string
 	MediaOutput         string
 	MediaBaseURL        string
 	// ImageCOS 仅在启动 HTTP 服务时载入，不通过管理端读写。
@@ -537,6 +543,10 @@ var configChecks = []configCheck{
 	{[]string{"UPSTREAM_CHANNELS"}, func(c Config) error { return validateUpstreamChannels(c.UpstreamChannels) }},
 	{[]string{"MODEL_MAPPING"}, func(c Config) error {
 		_, err := ParseModelMapping(c.ModelMapping)
+		return err
+	}},
+	{[]string{"MODEL_GROUPS"}, func(c Config) error {
+		_, err := ParseModelGroups(c.ModelGroups)
 		return err
 	}},
 	{[]string{"MODEL_FAILOVER"}, func(c Config) error {
@@ -977,6 +987,43 @@ func ParseModelFailoverMode(value string) (string, error) {
 		return "", fmt.Errorf("MODEL_FAILOVER_MODE 必须是 final 或 first")
 	}
 	return value, nil
+}
+
+// ModelGroup 表示按顺序回退的一组模型
+type ModelGroup struct {
+	Name   string
+	Models []string
+}
+
+// ParseModelGroups 解析逗号分隔的 组名:模型1|模型2，以最后一个冒号分隔，组内模型去掉 models/ 前缀并按首次出现顺序去重
+func ParseModelGroups(value string) ([]ModelGroup, error) {
+	var groups []ModelGroup
+	seen := make(map[string]struct{})
+	for item := range strings.SplitSeq(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		index := strings.LastIndexByte(item, ':')
+		name := strings.TrimSpace(item[:max(index, 0)])
+		rawModels := item[index+1:]
+		var models []string
+		for model := range strings.SplitSeq(rawModels, "|") {
+			model = strings.TrimPrefix(strings.TrimSpace(model), "models/")
+			if model != "" && !slices.Contains(models, model) {
+				models = append(models, model)
+			}
+		}
+		if index < 0 || name == "" || len(models) == 0 {
+			return nil, fmt.Errorf("MODEL_GROUPS 的每一项写成 组名:模型1|模型2，%q 不符合", item)
+		}
+		if _, exists := seen[name]; exists {
+			return nil, fmt.Errorf("MODEL_GROUPS 中组名 %s 重复", name)
+		}
+		seen[name] = struct{}{}
+		groups = append(groups, ModelGroup{Name: name, Models: models})
+	}
+	return groups, nil
 }
 
 // ParseModelChannels 解析逗号分隔的 模型 ID:通道，返回每个模型限定使用的通道
