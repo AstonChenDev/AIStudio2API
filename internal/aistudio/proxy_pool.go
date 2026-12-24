@@ -16,9 +16,10 @@ const proxyFailureThreshold = 3
 // 全部导出方法并发安全且接受 nil 接收者；mu 保护 entries 及各条目的健康状态，*Locked 方法须持有 mu
 // 加锁顺序：ProxyPool.mu -> AccountPool.mu / Account.runtimeMu；Probe 在锁外并发执行探活
 type ProxyPool struct {
-	mu      sync.Mutex
-	pool    *AccountPool
-	entries []*proxyEntry
+	mu           sync.Mutex
+	pool         *AccountPool
+	entries      []*proxyEntry
+	probeVersion uint64 // 配置变更或新一轮检测使在途的旧检测失效
 }
 
 // proxyEntry 表示代理池中的一个代理与其健康状态
@@ -30,7 +31,7 @@ type proxyEntry struct {
 	lastError string
 }
 
-// ProxyStatus 表示代理池中一个代理的可用性与绑定账户数
+// ProxyStatus 表示代理池中一个代理的可用性与同一 IP 的启用账户总数（含固定代理）
 type ProxyStatus struct {
 	Proxy     string     `json:"proxy"`
 	Available bool       `json:"available"`
@@ -57,7 +58,7 @@ func (p *ProxyPool) Assign() ([]string, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.assignLocked()
+	return p.assignLocked(false)
 }
 
 // SetProxies 热替换代理池条目并重新分配未固定代理的账户：保留仍在池中代理的健康状态与已有绑定，切回直连时清除账户的代理池绑定；返回实际出口发生变化的账户 ID
@@ -86,7 +87,6 @@ func (p *ProxyPool) SetProxies(previousGlobal string, proxies []string) ([]strin
 	}
 	p.pool.mu.Lock()
 	accounts := slices.Clone(p.pool.accounts)
-	p.pool.mu.Unlock()
 	before := make(map[string]string, len(accounts))
 	for _, account := range accounts {
 		if strings.TrimSpace(account.Config.Proxy) != "" {
@@ -94,15 +94,17 @@ func (p *ProxyPool) SetProxies(previousGlobal string, proxies []string) ([]strin
 		}
 		before[account.ID] = account.PoolProxy(previousGlobal)
 	}
+	p.pool.mu.Unlock()
 	p.entries = entries
+	p.probeVersion++
 	var errs []error
 	if len(p.entries) == 0 {
 		for _, account := range accounts {
-			if strings.TrimSpace(account.Config.Proxy) != "" {
+			if _, tracked := before[account.ID]; !tracked {
 				continue
 			}
-			_, err := p.pool.updateRuntime(account.ID, func(_ *Account, runtimeState *accountRuntimeState) (bool, func(*Account), error) {
-				if runtimeState.Proxy == "" {
+			_, err := p.pool.updateRuntime(account.ID, func(current *Account, runtimeState *accountRuntimeState) (bool, func(*Account), error) {
+				if current != account || strings.TrimSpace(current.Config.Proxy) != "" || runtimeState.Proxy == "" {
 					return false, nil, nil
 				}
 				runtimeState.Proxy = ""
@@ -113,7 +115,7 @@ func (p *ProxyPool) SetProxies(previousGlobal string, proxies []string) ([]strin
 			}
 			account.boundProxy.Store(nil)
 		}
-	} else if _, err := p.assignLocked(); err != nil {
+	} else if _, err := p.assignLocked(false); err != nil {
 		errs = append(errs, err)
 	}
 	nextGlobal := ""
@@ -133,54 +135,88 @@ func (p *ProxyPool) SetProxies(previousGlobal string, proxies []string) ([]strin
 	return changed, errors.Join(errs...)
 }
 
-// assignLocked 按当前可用代理重新分配未固定代理的账户并写回运行状态；调用方须持有 p.mu
-func (p *ProxyPool) assignLocked() ([]string, error) {
-	if len(p.entries) == 0 {
-		return nil, nil
-	}
-	available := p.availableLocked()
+// assignmentPlan 在账户池锁内读取固定代理和活动状态，再单独读取运行状态，避免反转锁序。
+func (p *ProxyPool) assignmentPlan(available []string, balance bool) []proxyAssignment {
+	loads := newProxyLoads()
 	p.pool.mu.Lock()
-	accounts := slices.Clone(p.pool.accounts)
-	p.pool.mu.Unlock()
-	counts := make(map[string]int, len(p.entries))
-	bindings := make(map[*Account]string, len(accounts))
-	pending := make([]*Account, 0, len(accounts))
-	for _, account := range accounts {
-		if strings.TrimSpace(account.Config.Proxy) != "" {
+	plan := make([]proxyAssignment, 0, len(p.pool.accounts))
+	for _, account := range p.pool.accounts {
+		if fixed := strings.TrimSpace(account.Config.Proxy); fixed != "" {
+			if account.Config.Enabled {
+				loads.add(fixed)
+			}
 			continue
 		}
+		plan = append(plan, proxyAssignment{
+			account: account, enabled: account.Config.Enabled,
+			busy: account.active > 0 || account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0,
+		})
+	}
+	p.pool.mu.Unlock()
+
+	valid := make(map[string]bool, len(available))
+	for _, proxy := range available {
+		valid[proxy] = true
+	}
+	for i := range plan {
+		item := &plan[i]
+		account := item.account
 		account.runtimeMu.Lock()
 		bound := account.runtime.Proxy
 		account.runtimeMu.Unlock()
-		if current := account.boundProxy.Load(); bound == "" && current != nil {
-			bound = *current
+		if bound == "" {
+			bound = account.PoolProxy("")
 		}
-		if slices.Contains(available, bound) {
-			counts[bound]++
-			bindings[account] = bound
+		if !valid[bound] {
 			continue
 		}
-		pending = append(pending, account)
-	}
-	for _, account := range pending {
-		chosen := available[0]
-		for _, proxy := range available[1:] {
-			if counts[proxy] < counts[chosen] {
-				chosen = proxy
+		item.proxy = bound
+		if !item.enabled {
+			continue
+		}
+		node := loads.add(bound)
+		if balance {
+			if item.busy {
+				node.busy = append(node.busy, item)
+			} else {
+				node.idle = append(node.idle, item)
 			}
 		}
-		counts[chosen]++
-		bindings[account] = chosen
 	}
+	// 先用无绑定和故障节点上的账户填补缺口，最后才移动仍可用的绑定。
+	for i := range plan {
+		item := &plan[i]
+		if item.proxy == "" {
+			item.proxy = loads.least(available)
+			if item.enabled {
+				loads.add(item.proxy)
+			}
+		}
+	}
+	if balance {
+		loads.rebalance(available)
+	}
+	return plan
+}
+
+// assignLocked 仅在探测确认可用节点后做全池均衡。普通新增和故障切换保留其他可用绑定。
+func (p *ProxyPool) assignLocked(balance bool) ([]string, error) {
+	if len(p.entries) == 0 {
+		return nil, nil
+	}
+	plan := p.assignmentPlan(p.availableLocked(), balance)
 	var changed []string
 	var errs []error
-	for _, account := range accounts {
-		chosen, ok := bindings[account]
-		if !ok {
-			continue
-		}
+	for _, item := range plan {
+		account, chosen := item.account, item.proxy
 		previous := account.boundProxy.Load()
-		_, err := p.pool.updateRuntime(account.ID, func(_ *Account, runtimeState *accountRuntimeState) (bool, func(*Account), error) {
+		skipped := false
+		_, err := p.pool.updateRuntime(account.ID, func(current *Account, runtimeState *accountRuntimeState) (bool, func(*Account), error) {
+			// 写入前再次核对，保护分配期间改成手动代理或被替换的账户。
+			if current != account || strings.TrimSpace(current.Config.Proxy) != "" {
+				skipped = true
+				return false, nil, nil
+			}
 			if runtimeState.Proxy == chosen {
 				return false, nil, nil
 			}
@@ -191,12 +227,31 @@ func (p *ProxyPool) assignLocked() ([]string, error) {
 			errs = append(errs, err)
 			continue
 		}
+		if skipped {
+			continue
+		}
 		account.boundProxy.Store(&chosen)
 		if previous != nil && *previous != chosen {
 			changed = append(changed, account.ID)
 		}
 	}
 	return changed, errors.Join(errs...)
+}
+
+// loadsLocked 以当前生效的出口统计启用账户，手动设置优先于可能残留的池绑定。
+func (p *ProxyPool) loadsLocked() *proxyLoads {
+	loads := newProxyLoads()
+	p.pool.mu.Lock()
+	defer p.pool.mu.Unlock()
+	for _, account := range p.pool.accounts {
+		if !account.Config.Enabled {
+			continue
+		}
+		if proxy := account.EffectiveProxy(""); proxy != "" {
+			loads.add(proxy)
+		}
+	}
+	return loads
 }
 
 // Next 返回下一个新账户将绑定的代理，代理池为空时返回空字符串
@@ -209,22 +264,7 @@ func (p *ProxyPool) Next() string {
 	if len(p.entries) == 0 {
 		return ""
 	}
-	available := p.availableLocked()
-	counts := make(map[string]int, len(available))
-	p.pool.mu.Lock()
-	for _, account := range p.pool.accounts {
-		if bound := account.boundProxy.Load(); bound != nil && strings.TrimSpace(account.Config.Proxy) == "" {
-			counts[*bound]++
-		}
-	}
-	p.pool.mu.Unlock()
-	chosen := available[0]
-	for _, proxy := range available[1:] {
-		if counts[proxy] < counts[chosen] {
-			chosen = proxy
-		}
-	}
-	return chosen
+	return p.loadsLocked().least(p.availableLocked())
 }
 
 // availableLocked 返回可用代理；全部不可用时返回全部代理
@@ -248,8 +288,8 @@ func (p *ProxyPool) Binding(accountID string) string {
 		return ""
 	}
 	p.pool.mu.Lock()
+	defer p.pool.mu.Unlock()
 	account := p.pool.byID[strings.TrimSpace(accountID)]
-	p.pool.mu.Unlock()
 	if account == nil || strings.TrimSpace(account.Config.Proxy) != "" {
 		return ""
 	}
@@ -296,7 +336,7 @@ func (p *ProxyPool) ReportFailure(proxy string, err error) ([]string, error) {
 		return nil, nil
 	}
 	entry.down = true
-	return p.assignLocked()
+	return p.assignLocked(false)
 }
 
 // ReportSuccess 清零 proxy 的连续网络错误
@@ -320,12 +360,14 @@ func (p *ProxyPool) otherAvailableLocked(target *proxyEntry) bool {
 	return false
 }
 
-// Probe 用 check 逐个检测代理，失败的代理标为不可用，恢复的代理重新参与分配，返回绑定变化的账户
+// Probe 用 check 逐个检测代理，失败的代理标为不可用，根据检测结果重新均衡可用 IP 的账户总数，返回绑定变化的账户
 func (p *ProxyPool) Probe(ctx context.Context, check func(context.Context, string) error) ([]string, error) {
 	if p == nil {
 		return nil, nil
 	}
 	p.mu.Lock()
+	p.probeVersion++
+	version := p.probeVersion
 	proxies := make([]string, len(p.entries))
 	for index, entry := range p.entries {
 		proxies[index] = entry.proxy
@@ -344,13 +386,12 @@ func (p *ProxyPool) Probe(ctx context.Context, check func(context.Context, strin
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// 热更新和定时检测可能重叠。旧结果不能撤销较新的恢复，也不能向未检测的新节点迁移。
+	if version != p.probeVersion {
+		return nil, nil
+	}
 	now := time.Now().UTC()
-	// 结果按代理回写到仍在池中的条目，检测期间新增的代理保持未检测
-	for index, proxy := range proxies {
-		entry := p.entryLocked(proxy)
-		if entry == nil {
-			continue
-		}
+	for index, entry := range p.entries {
 		entry.checkedAt = now
 		if results[index] != nil {
 			entry.down = true
@@ -361,30 +402,24 @@ func (p *ProxyPool) Probe(ctx context.Context, check func(context.Context, strin
 		entry.failures = 0
 		entry.lastError = ""
 	}
-	return p.assignLocked()
+	// 全部检测失败时保留原绑定，避免在不可用节点之间搬迁。
+	if !slices.ContainsFunc(p.entries, func(e *proxyEntry) bool { return !e.down }) {
+		return nil, nil
+	}
+	return p.assignLocked(true)
 }
 
-// Status 返回各代理的可用性与当前绑定账户数
+// Status 返回各代理的可用性和所在 IP 的启用账户总数
 func (p *ProxyPool) Status() []ProxyStatus {
 	if p == nil {
 		return nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	counts := make(map[string]int, len(p.entries))
-	p.pool.mu.Lock()
-	for _, account := range p.pool.accounts {
-		if strings.TrimSpace(account.Config.Proxy) != "" {
-			continue
-		}
-		if bound := account.boundProxy.Load(); bound != nil {
-			counts[*bound]++
-		}
-	}
-	p.pool.mu.Unlock()
+	loads := p.loadsLocked()
 	statuses := make([]ProxyStatus, 0, len(p.entries))
 	for _, entry := range p.entries {
-		status := ProxyStatus{Proxy: entry.proxy, Available: !entry.down, Accounts: counts[entry.proxy], Error: entry.lastError}
+		status := ProxyStatus{Proxy: entry.proxy, Available: !entry.down, Accounts: loads.node(entry.proxy).total, Error: entry.lastError}
 		if !entry.checkedAt.IsZero() {
 			status.CheckedAt = timePointer(entry.checkedAt)
 		}

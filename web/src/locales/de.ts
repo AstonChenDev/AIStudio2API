@@ -2392,7 +2392,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.proxyPool': 'Proxy-Pool',
   'settings.proxyAvailable': 'Verfügbar',
   'settings.proxyUnavailable': 'Nicht verfügbar',
-  'settings.proxyAccounts': '{count} Konten',
+  'settings.proxyAccounts': '{count} aktivierte Konten auf dieser IP',
   'settings.activeProxy': 'Aktueller Netzwerkausgang',
   'settings.proxyDirect': 'Direkte Verbindung',
   'settings.adminAuthHelp':

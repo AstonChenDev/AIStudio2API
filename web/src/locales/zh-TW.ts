@@ -2229,7 +2229,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.proxyPool': '代理池',
   'settings.proxyAvailable': '可用',
   'settings.proxyUnavailable': '無法使用',
-  'settings.proxyAccounts': '{count} 個帳號',
+  'settings.proxyAccounts': '此 IP 共 {count} 個已啟用帳號',
   'settings.activeProxy': '目前的連線出口',
   'settings.proxyDirect': '直接連線',
   'settings.adminAuthHelp': '存取主控台時需要輸入使用者名稱與密碼。',

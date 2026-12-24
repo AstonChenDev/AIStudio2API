@@ -73,7 +73,7 @@ func (service *trackedService) probeProxyPool(ctx context.Context) {
 	service.rebindAccounts(changed)
 }
 
-// probeProxies 定时检测代理池并改绑不可用代理上的账户
+// probeProxies 定时检测代理池，按可用 IP 的启用账户总数重新均衡自动绑定
 func (admin *runtimeAdmin) probeProxies(ctx context.Context) {
 	ticker := time.NewTicker(proxyProbeInterval)
 	defer ticker.Stop()
@@ -156,6 +156,10 @@ func (admin *runtimeAdmin) rebindAccount(ctx context.Context, accountID string) 
 		return err
 	}
 	account := lease.Account()
+	// 等待在途请求结束期间，管理员可能已为账户设置了专用代理。
+	if strings.TrimSpace(account.Config.Proxy) != "" {
+		return lease.Release()
+	}
 	workerUpdate, err := admin.workers.prepareUpdate(account, account.Config)
 	if err != nil {
 		return errors.Join(err, lease.Release())

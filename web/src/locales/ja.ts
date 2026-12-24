@@ -2342,7 +2342,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.proxyPool': 'プロキシプール',
   'settings.proxyAvailable': '利用可能',
   'settings.proxyUnavailable': '利用不可',
-  'settings.proxyAccounts': '{count} アカウント',
+  'settings.proxyAccounts': 'この IP の有効なアカウント数は {count} 件',
   'settings.activeProxy': '現在の接続経路',
   'settings.proxyDirect': '直接接続',
   'settings.adminAuthHelp': 'コンソールにアクセスするにはユーザー名とパスワードが必要になります。',

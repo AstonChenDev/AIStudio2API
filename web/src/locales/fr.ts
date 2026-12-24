@@ -2396,7 +2396,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.proxyPool': 'Pool de proxys',
   'settings.proxyAvailable': 'Disponible',
   'settings.proxyUnavailable': 'Indisponible',
-  'settings.proxyAccounts': '{count} comptes',
+  'settings.proxyAccounts': '{count} comptes activés sur cette IP',
   'settings.activeProxy': 'Sortie réseau actuelle',
   'settings.proxyDirect': 'Connexion directe',
   'settings.adminAuthHelp': 'L’accès à la console exige le nom d’utilisateur et le mot de passe.',

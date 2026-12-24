@@ -2222,7 +2222,7 @@ export const messages = {
   'settings.proxyPool': '代理池',
   'settings.proxyAvailable': '可用',
   'settings.proxyUnavailable': '不可用',
-  'settings.proxyAccounts': '{count} 个账户',
+  'settings.proxyAccounts': '该 IP 共 {count} 个启用账户',
   'settings.activeProxy': '当前出口',
   'settings.proxyDirect': '直连',
   'settings.adminAuthHelp': '访问管理控制台需要管理员账号与密码。',

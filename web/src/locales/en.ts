@@ -2355,7 +2355,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.proxyPool': 'Proxy pool',
   'settings.proxyAvailable': 'Available',
   'settings.proxyUnavailable': 'Unavailable',
-  'settings.proxyAccounts': '{count} accounts',
+  'settings.proxyAccounts': '{count} enabled accounts on this IP',
   'settings.activeProxy': 'Current egress',
   'settings.proxyDirect': 'Direct connection',
   'settings.adminAuthHelp': 'The console requires the admin username and password.',

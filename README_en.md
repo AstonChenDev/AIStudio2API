@@ -827,9 +827,9 @@ HTTP, HTTPS, and SOCKS5 proxies are supported. For proxies that require authenti
 
 1. Set the global proxy under Service Configuration. When it is empty, the system proxy is used: the `HTTPS_PROXY` environment variable first, then the Windows or macOS system proxy setting. The egress the running generation service actually uses is shown below the proxy field
 2. The global proxy accepts several comma-separated proxies that form a proxy pool:
-   - Each account without its own proxy is bound to the available proxy with the fewest accounts; the binding is stored in the account state and survives restarts
-   - When a proxy has 3 consecutive network errors or fails the periodic check, its accounts move to another available proxy, and it takes part in assignment again once a check succeeds
-   - Service Configuration lists each proxy with its status and account count, and each account card shows that account's egress
+   - New accounts use the available proxy IP with the fewest enabled accounts. Manually assigned accounts count toward this total and keep their proxies
+   - After three consecutive network errors or a failed check, automatically assigned accounts move to other available proxies. Checks at startup and every five minutes rebalance existing accounts across available IPs, including recovered proxies
+   - Service Configuration shows each proxy’s health. Entries on the same IP share an enabled account total across protocols, ports and credentials. Each account card shows the account’s egress
 3. Edit an account to set an account-specific proxy
 4. The account proxy is used for login, WAA, and business requests
 5. For authenticated proxies, the program gives Camoufox a credential-free SOCKS5 relay on the loopback address; the credentials are not written to the browser profile. While the relay runs, other local processes can also use the proxy through it

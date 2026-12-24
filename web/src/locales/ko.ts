@@ -2322,7 +2322,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.proxyPool': '프록시 풀',
   'settings.proxyAvailable': '사용 가능',
   'settings.proxyUnavailable': '사용 불가',
-  'settings.proxyAccounts': '계정 {count}개',
+  'settings.proxyAccounts': '이 IP에서 활성화된 계정 {count}개',
   'settings.activeProxy': '현재 연결 경로',
   'settings.proxyDirect': '직접 연결',
   'settings.adminAuthHelp': '콘솔에 접속하려면 사용자 이름과 비밀번호를 입력해야 합니다.',
