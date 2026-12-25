@@ -983,7 +983,7 @@ func (s *PooledService) CountTokens(ctx context.Context, request TokenCountReque
 	if mixedMediaResolution(request.MediaResolution, request.Contents) {
 		selection.Channel = ChannelBuild
 	}
-	count, err := withAccountAttempts(ctx, s, selection, modelAccessScope, func(ctx context.Context, accountID string) (TokenCount, error) {
+	count, err := withAccountAttempts(ctx, s, selection, modelAccessScope, nil, func(ctx context.Context, accountID string) (TokenCount, error) {
 		return s.client.CountTokensForAccount(ctx, accountID, request)
 	})
 	if systemOnly && len(count.Contents) == 1 {
@@ -999,7 +999,11 @@ func (s *PooledService) CountTokens(ctx context.Context, request TokenCountReque
 // - 成功清除 scope 冷却；认证失败确认会话；账户拒绝标为受限；其余可换号失败写冷却后换号
 // - 尝试上限为初始可调度账户数，指定账户或沿用上下文租约时仅试一次
 // - 全部候选冷却且超出排队上限时返回 AllCoolingError
-func withAccountAttempts[T any](ctx context.Context, s *PooledService, selection AccountSelection, scope string, call func(context.Context, string) (T, error)) (T, error) {
+// - stopRetry 非空时，在记录失败并归还租约后判断是否提前结束换号
+func withAccountAttempts[T any](
+	ctx context.Context, s *PooledService, selection AccountSelection, scope string,
+	stopRetry func(context.Context, error) bool, call func(context.Context, string) (T, error),
+) (T, error) {
 	_, leased := AccountLeaseFromContext(ctx)
 	limit := accountAttemptLimit(s.pool, leased || selection.AccountID != "")
 	var result T
@@ -1050,7 +1054,7 @@ func withAccountAttempts[T any](ctx context.Context, s *PooledService, selection
 		if owned {
 			releaseErr = lease.Release()
 		}
-		if requestErr == nil || !retryable || !owned {
+		if requestErr == nil || !retryable || !owned || (stopRetry != nil && stopRetry(ctx, requestErr)) {
 			return result, errors.Join(requestErr, stateErr, releaseErr)
 		}
 		requestErr = errors.Join(requestErr, stateErr, releaseErr)

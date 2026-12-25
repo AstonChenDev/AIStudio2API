@@ -590,6 +590,8 @@ curl http://127.0.0.1:2048/v1beta/decisions \
 - `input` 接受字符串或 Interactions 内容块，图片、音频、视频与 PDF 以 `data`（Base64）或 `uri`（HTTPS 链接或本服务 Files API 的文件）给出并写明 `mime_type`，视频也可以是 YouTube 链接
 - Google Gen AI SDK 以 `client.decisions.create` 调用
 
+`POST /v1beta/decisions` 支持模型故障转移。例如，在 `MODEL_FAILOVER` 中加入 `gemini-decision-2:gemini-decision-1`，并将 `MODEL_FAILOVER_MODE` 设为 `first`。源模型首次遇到无可用槽位、上游限流等可转移错误时，服务会用原输入和问题调用备用模型。默认的 `final` 模式会先完成源模型的账户重试。每个账户的两个 Decision 槽位由所有决策模型共享，免排队时两侧都没有空位仍返回 HTTP 503。
+
 `gemini-decision-1` 在 AI Studio 官网中隐藏：官网 Playground 选这个模型时只显示示例应用，不能直接对话；本服务可以直接使用，每次使用在运行日志中提醒。
 
 ## 模型

@@ -1239,7 +1239,7 @@ func (service *trackedService) mappedModel(name string) string {
 }
 
 // failoverModel 返回 MODEL_FAILOVER 中为当前模型配置的一层备用模型。
-// 故障转移发生在模型自身的全部账户重试结束后，不能复用 mappedModel 的请求开始前别名语义。
+// MODEL_FAILOVER_MODE 决定失败后何时切换，mappedModel 仅在请求开始时解析别名。
 func (service *trackedService) failoverModel(name string) (string, bool) {
 	name = strings.TrimPrefix(strings.TrimSpace(name), "models/")
 	if mapping := service.modelFailover.Load(); mapping != nil {
@@ -2107,12 +2107,42 @@ func (service *trackedService) GenerateImage(ctx context.Context, request aistud
 	})
 }
 
-// CreateDecision 回答决策问题并登记请求目标与账户，每次请求在运行日志中提醒该模型在 AI Studio 官网中隐藏
+// CreateDecision 对同一份输入和问题最多切换一次模型。只有最终结果写入请求状态。
 func (service *trackedService) CreateDecision(ctx context.Context, request aistudio.DecisionRequest) (aistudio.DecisionResult, error) {
-	request.Model = service.catalogModelID(ctx, service.mappedModel(request.Model))
-	if err := service.modelUnavailable(request.Model); err != nil {
+	started := time.Now()
+	source := service.catalogModelID(ctx, service.mappedModel(request.Model))
+	source = strings.TrimPrefix(strings.TrimSpace(source), "models/")
+	if err := service.modelUnavailable(source); err != nil {
 		return aistudio.DecisionResult{}, err
 	}
+	request.Model = source
+	target, configured := service.failoverModel(source)
+	mode := "final"
+	if configured {
+		target = strings.TrimPrefix(strings.TrimSpace(service.pool.CanonicalModelID(target)), "models/")
+		// 无效备用配置不能缩短源模型的正常重试，也不能借转移访问隐藏模型。
+		if target == source || service.modelUnavailable(target) != nil || !service.pool.DecisionModel(target) {
+			target = ""
+		} else if service.modelFailoverMode.Load() == modelFailoverFirst {
+			mode = "first"
+			request.StopRetry = modelFailoverEligible
+		}
+	}
+
+	result, err := service.runDecision(ctx, request)
+	if target != "" && ctx.Err() == nil && modelFailoverEligible(ctx, err) {
+		api.SetAccessLogFailover(ctx, source, target, mode, time.Since(started))
+		service.requests.log("request", "WARN", "模型故障转移", "from_model", source, "to_model", target, "reason", err.Error(), "mode", mode)
+		request.Model, request.StopRetry = target, nil
+		result, err = service.runDecision(ctx, request)
+	}
+	api.SetAccessLogError(ctx, err)
+	service.requests.log("service", "WARN", "Decision 请求使用 AI Studio 官网中隐藏的模型", "model", request.Model)
+	return result, err
+}
+
+// runDecision 为每个模型单独建立空闲超时和选号观察器，沿用客户端取消信号与账户范围。
+func (service *trackedService) runDecision(ctx context.Context, request aistudio.DecisionRequest) (aistudio.DecisionResult, error) {
 	requestCtx, cancel, err := service.observedDataRequestContext(ctx, request.Model)
 	if err != nil {
 		return aistudio.DecisionResult{}, err
@@ -2122,10 +2152,7 @@ func (service *trackedService) CreateDecision(ctx context.Context, request aistu
 		request.WorkerStates = service.decisionWorkerStates
 	}
 	result, requestErr := service.service.(aistudio.DecisionService).CreateDecision(requestCtx, request)
-	requestErr = endedRequestError(requestCtx, requestErr)
-	api.SetAccessLogError(requestCtx, requestErr)
-	service.requests.log("service", "WARN", "Decision 请求使用 AI Studio 官网中隐藏的模型", "model", request.Model)
-	return result, requestErr
+	return result, endedRequestError(requestCtx, requestErr)
 }
 
 // GenerateVideo 创建一个视频长任务

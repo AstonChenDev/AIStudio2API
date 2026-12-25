@@ -224,7 +224,7 @@ func TestSubscriptionPooledServiceScopeAndBudget(t *testing.T) {
 	s := NewPooledService(p, NewClient(ClientOptions{}))
 	sel := AccountSelection{ModelID: "image", Method: "generateContent"}
 	var tried []string
-	_, err := withAccountAttempts(t.Context(), s, sel, "image", func(_ context.Context, id string) (string, error) {
+	_, err := withAccountAttempts(t.Context(), s, sel, "image", nil, func(_ context.Context, id string) (string, error) {
 		tried = append(tried, id)
 		return "", &RPCError{StatusCode: 403, Code: 7, Message: subscriptionTestMessage}
 	})

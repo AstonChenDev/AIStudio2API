@@ -42,7 +42,7 @@ var _ ImageProtectedTransport = (*WorkerProtectedTransport)(nil)
 func (s *PooledService) GenerateImage(ctx context.Context, request ImageRequest) ([]GeneratedImage, error) {
 	request.Model = strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
 	selection := AccountSelection{ModelID: request.Model, Method: "predict", AccountID: strings.TrimSpace(request.AccountID)}
-	return withAccountAttempts(ctx, s, selection, request.Model, func(ctx context.Context, accountID string) ([]GeneratedImage, error) {
+	return withAccountAttempts(ctx, s, selection, request.Model, nil, func(ctx context.Context, accountID string) ([]GeneratedImage, error) {
 		request.AccountID = accountID
 		return s.client.GenerateImage(ctx, request)
 	})

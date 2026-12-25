@@ -247,6 +247,8 @@ func SetAccessLogFailover(ctx context.Context, from, to, mode string, delay time
 	if metadata, ok := ctx.Value(accessLogContextKey{}).(*accessLogMetadata); ok {
 		metadata.mu.Lock()
 		metadata.failoverFrom, metadata.failoverTo, metadata.failoverMode, metadata.failoverDelay = from, to, mode, delay
+		// 备用模型可能没有拿到槽位，不能把源模型的账户与通道记到备用模型上。
+		metadata.account, metadata.channel = "", ""
 		// 源模型未取得槽位时只记录转移字段，避免两侧都满槽时把转移标记算作上游尝试。
 		if len(metadata.attempts) > 0 {
 			metadata.attempts = append(metadata.attempts, RequestAttempt{
