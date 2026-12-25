@@ -590,6 +590,8 @@ curl http://127.0.0.1:2048/v1beta/decisions \
 - `input` accepts a string or Interactions content blocks; images, audio, video, and PDF use `data` (Base64) or `uri` (an HTTPS URL or a file from this service's Files API) with `mime_type`, and video can also be a YouTube URL
 - The Google Gen AI SDK calls it through `client.decisions.create`
 
+`POST /v1beta/decisions` supports model failover. For example, add `gemini-decision-2:gemini-decision-1` to `MODEL_FAILOVER` and set `MODEL_FAILOVER_MODE` to `first` to retry the same input and questions on the fallback model at the first eligible failure, such as unavailable slots or upstream rate limiting. The default `final` mode exhausts account retries on the source model first. All Decision models share two slots per account. With queuing disabled, the service returns HTTP 503 if neither model has an available slot.
+
 `gemini-decision-1` is hidden on the AI Studio website: choosing it in the official Playground only shows sample apps and doesn't open a chat. This service can use it directly and logs a reminder in the runtime log for every request.
 
 ## Models

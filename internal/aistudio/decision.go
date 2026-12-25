@@ -32,6 +32,8 @@ type DecisionRequest struct {
 	AccountID string
 	// WorkerStates 在每次免排队选号前返回独立快照，在账户池加锁前读取 Worker 状态。
 	WorkerStates func() map[string]DecisionWorkerState `json:"-"`
+	// StopRetry 在首次可转移错误后结束源模型的换号，备用模型仍使用正常重试策略。
+	StopRetry func(context.Context, error) bool `json:"-"`
 }
 
 // DecisionQuestion 是一个决策问题，Type 为 noul、choice 或 score
@@ -103,6 +105,13 @@ var _ DecisionProtectedTransport = (*WorkerProtectedTransport)(nil)
 // decisionModalities 是 CreateDecision 用量中的模态枚举
 var decisionModalities = map[int64]string{1: "text", 2: "image", 3: "audio"}
 
+// DecisionModel 判断实时目录中是否有支持 createDecision 的模型。
+func (p *AccountPool) DecisionModel(modelID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hasModelMethodLocked(strings.TrimPrefix(strings.TrimSpace(modelID), "models/"), decisionMethod)
+}
+
 // CreateDecision 以目录中有该模型 createDecision 方法的账户回答决策问题，上游拒绝账户、额度用尽或服务端出错时换到其他账户
 func (s *PooledService) CreateDecision(ctx context.Context, request DecisionRequest) (DecisionResult, error) {
 	request.Model = strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
@@ -112,7 +121,7 @@ func (s *PooledService) CreateDecision(ctx context.Context, request DecisionRequ
 		ctx = ContextWithRequestQueuePolicy(ctx, func() bool { return true })
 		selection.decision = &decisionRouting{snapshot: request.WorkerStates}
 	}
-	return withAccountAttempts(ctx, s, selection, request.Model, func(ctx context.Context, accountID string) (DecisionResult, error) {
+	return withAccountAttempts(ctx, s, selection, request.Model, request.StopRetry, func(ctx context.Context, accountID string) (DecisionResult, error) {
 		request.AccountID = accountID
 		return s.client.CreateDecision(ctx, request)
 	})
