@@ -590,7 +590,7 @@ curl http://127.0.0.1:2048/v1beta/decisions \
 - `input` accepts a string or Interactions content blocks; images, audio, video, and PDF use `data` (Base64) or `uri` (an HTTPS URL or a file from this service's Files API) with `mime_type`, and video can also be a YouTube URL
 - The Google Gen AI SDK calls it through `client.decisions.create`
 
-`POST /v1beta/decisions` supports model failover. For example, add `gemini-decision-2:gemini-decision-1` to `MODEL_FAILOVER` and set `MODEL_FAILOVER_MODE` to `first` to retry the same input and questions on the fallback model at the first eligible failure, such as unavailable slots or upstream rate limiting. The default `final` mode exhausts account retries on the source model first. All Decision models share two slots per account. With queuing disabled, the service returns HTTP 503 if neither model has an available slot.
+`POST /v1beta/decisions` supports model failover. For example, add `gemini-decision-2:gemini-decision-1` to `MODEL_FAILOVER` and set `MODEL_FAILOVER_MODE` to `first` to retry the same input and questions on the fallback model at the first eligible failure, such as unavailable slots or upstream rate limiting. The default `final` mode exhausts account retries on the source model first. Decision 1 and 2 share a configurable limit of two slots per account by default. With queuing disabled, the service returns HTTP 503 if neither model has an available slot.
 
 `gemini-decision-1` is hidden on the AI Studio website: choosing it in the official Playground only shows sample apps and doesn't open a chat. This service can use it directly and logs a reminder in the runtime log for every request.
 
@@ -708,7 +708,8 @@ Process environment variables override the same keys in `.env`, and those settin
 | `WARM_WORKER_LIMIT` | `10`, `5` with Camoufox | Number of resident prewarmed accounts; `0` starts workers on demand on the first request |
 | `MAX_ACTIVE_WORKERS` | `20`, `10` with Camoufox | Maximum workers active during peak load |
 | `WARM_STARTUP_CONCURRENCY` | `5` | Camoufox workers started concurrently during prewarming and on-demand scaling (local preparation runs in parallel, page navigation is staggered per egress and parallel across egresses); unlimited with `WAA_BACKEND=spidermonkey` |
-| `PER_ACCOUNT_CONCURRENCY` | `2` | Concurrent regular requests per account. All Decision models share 2 additional slots per eligible account. |
+| `PER_ACCOUNT_CONCURRENCY` | `2` | Concurrent regular requests per account. |
+| `DECISION_PER_ACCOUNT_CONCURRENCY` | `2` | Shared limit for Decision 1 and 2 per account. Enter a positive integer under Settings → Capacity. |
 | `DISABLE_REQUEST_QUEUE` | `false` | Disable queuing. If regular slots are busy or unavailable, Playground generation may try one idle account with a model-specific plan limit after backoff. Return HTTP 503 immediately if no eligible slot is free. |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` rotates across available accounts by least-recently-used (attachments do not pin an account); `fill-first` reuses accounts in order |
 | `ACCOUNT_ORDER` | empty | Accounts `fill-first` uses in order, comma-separated; unlisted accounts follow in ID order. Also adjustable on the Settings page |
@@ -798,7 +799,8 @@ The service loads every account from `AISTUDIO_AUTH_STATES`. Four settings contr
 - `WARM_WORKER_LIMIT`: the resident warm pool (`0` starts workers on demand); raising it prewarms more
 - `MAX_ACTIVE_WORKERS`: the peak worker count; lowering it closes the extra idle workers
 - `WARM_STARTUP_CONCURRENCY`: how many Camoufox workers cold-start at once
-- `PER_ACCOUNT_CONCURRENCY` limits regular requests per account. Each account supporting `createDecision` has 2 extra slots shared by `gemini-decision-1`, `gemini-decision-2` and other Decision models. Each request uses one slot regardless of question count. Neither group can borrow slots from the other.
+- `PER_ACCOUNT_CONCURRENCY` limits regular requests per account. `DECISION_PER_ACCOUNT_CONCURRENCY` sets a separate limit shared by `gemini-decision-1` and `gemini-decision-2`. Changes apply immediately and let active requests finish. Each request uses one slot regardless of question count.
+- Decision 1 and 2 track response times and upstream 503s separately. Accounts with recent 503s or sustained high latency get lower priority. A 503 starts a two-second cooldown. Repeated failures extend it to 30 seconds, and longer upstream retry delays take precedence. A burst of 503s across accounts reduces retries. Existing quota rules still apply to 429s.
 - With `DISABLE_REQUEST_QUEUE` enabled, Decision requests prefer ready workers with free Decision slots, then try cold starts. If worker acquisition fails before dispatch, the scheduler immediately tries another eligible account. It returns HTTP 503 when no eligible account can serve the request. Pinned requests stay on the specified account.
 
 ### Port Configuration

@@ -563,6 +563,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': '常駐 Worker 數',
   'settings.maxActiveWorkers': '尖峰 Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox 同時啟動數',
+  'settings.decisionConcurrency': '每個帳號的 Decision 並行數',
+  'settings.decisionConcurrencyHelp':
+    'Decision 1 和 2 共用此上限，預設為 2。一般請求另計。調低上限後，進行中的請求會繼續執行。',
   'settings.perAccountConcurrency': '每個帳號的一般請求並行數',
   'settings.disableRequestQueue': '停用請求排隊',
   'settings.disableRequestQueueHelp': '目標模型沒有空閒帳號名額時立即傳回 HTTP 503。',
@@ -597,7 +600,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': '模型與協定',
   'settings.workerCapacity': 'Worker 容量',
   'settings.workerCapacityHelp':
-    '滑桿兩端為常駐 Worker 數與尖峰 Worker 上限：常駐數是服務啟動後預熱並保持運行的帳號數（設為 0 時不預熱，收到請求後按需啟動並在閒置逾時後關閉），尖峰是高峰期最多同時執行的 Worker 數。Camoufox 同時啟動數是同時冷啟動的 Worker 數。每個帳號的並行數設定只限制一般請求。每個支援 Decision 的帳號另有 2 個並行名額，供所有 Decision 模型共用',
+    '滑桿兩端為常駐 Worker 數與尖峰 Worker 上限：常駐數是服務啟動後預熱並保持運行的帳號數（設為 0 時不預熱，收到請求後按需啟動並在閒置逾時後關閉），尖峰是高峰期最多同時執行的 Worker 數。Camoufox 同時啟動數是同時冷啟動的 Worker 數。每個帳號的並行數設定只限制一般請求。',
   'settings.capacitySummary': '共 {accounts} 個帳號，最多同時處理 {requests} 個一般請求',
   'settings.capacitySummaryOne': '共 1 個帳號，最多同時處理 {requests} 個一般請求',
   'settings.accountOrderDrag': '拖曳 {account} 調整順序',

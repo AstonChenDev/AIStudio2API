@@ -2147,7 +2147,7 @@ Chrome 导入列表按 `Preferences.account_info` 中的 Gaia ID 与邮箱逐个
 | --- | --- |
 | `auth_states`、`waa_backend` | 保存值；重启生成服务后生效（生成服务运行中保存时返回 `service_restart_required: true` 与 `active_requests`，可经 `POST /api/control/restart` 一键重启） |
 | `proxy`、`init_timeout`、`request_timeout`、`upstream_channels`、`discover_hidden_models` | 保存值；保存后立即作用于下一次请求与新启动的 Worker，不中断进行中的请求（修改 `proxy` 时后台排空换绑受影响账户的 Worker） |
-| `warm_worker_limit`、`max_active_workers`、`warm_startup_concurrency`、`per_account_concurrency`、`max_account_switches`、`account_switch_interval`、`max_quota_switches` | 保存值；保存后立即作用于当前生成服务 |
+| `warm_worker_limit`、`max_active_workers`、`warm_startup_concurrency`、`per_account_concurrency`、`decision_per_account_concurrency`、`max_account_switches`、`account_switch_interval`、`max_quota_switches` | 保存值；保存后立即作用于当前生成服务 |
 | `model_mapping`、`model_groups`、`model_failover`、`model_failover_mode`、`search_model_aliases`、`google_search`、`media_output`、`media_base_url`、`continuation_rewrite`、`continuation_prompt`、`strip_thought_signatures` | 保存值；保存后作用于新请求，进行中的请求沿用开始时的值 |
 | `build_native_nonstream`、`youtube_links` | 保存值；保存后作用于新请求，进行中的请求沿用开始时的值 |
 | `nonstream_keepalive`、`fake_stream` | 保存值；保存后决定新的非流式请求是否保活、新的流式请求是否按非流式生成 |
@@ -2219,7 +2219,7 @@ request
   -> if no catalog has the model, wait for the running 24h round,
      or start one now when the last round began over 10 minutes ago
   -> resolve model and endpoint capability
-  -> acquire one of 2 dedicated slots per account for createDecision,
+  -> acquire one DECISION_PER_ACCOUNT_CONCURRENCY slot for Decision 1 or 2,
      or one PER_ACCOUNT_CONCURRENCY slot for other methods
   -> prepare WAA proof
   -> send MakerSuite RPC
@@ -2268,8 +2268,8 @@ POST /api/control/stop
 | `unavailable` | 当前运行时不可用 |
 | `disabled` | 配置已停用 |
 
-- `busy` 账户按请求方法判断剩余槽位。每个账号的所有 `createDecision` 请求共用 2 个独立槽位，其他请求共用 `PER_ACCOUNT_CONCURRENCY` 个槽位。两类请求都计入 `active_requests`。禁用排队时，目标类别没有可用槽位就返回 HTTP 503。
-- 免排队的 `createDecision` 在每次选号前更新 Worker 状态，优先使用已就绪且仍有 Decision 空位的账户，组内沿用原有路由顺序。跳过启动中、关闭中、等待清理、预留回收和跨进程占用退避中的 Worker。热账户均不可用时可按需冷启动。发送前取得 Worker 失败会释放租约，本次请求不再选择该账户，不写入模型冷却，也不占用订阅拒绝换号次数。固定账户、API key 范围和模型绑定仍按原规则生效。实际发送后的错误沿用原有上游错误处理。
+- `busy` 账户按请求方法判断剩余槽位。每个账号的 Decision 1 和 2 共用 `DECISION_PER_ACCOUNT_CONCURRENCY` 个独立槽位（默认 2），其他请求共用 `PER_ACCOUNT_CONCURRENCY` 个槽位。两类请求都计入 `active_requests`。禁用排队时，目标类别没有可用槽位就返回 HTTP 503。
+- 免排队的 `createDecision` 在每次选号前更新 Worker 状态，优先使用已就绪且仍有 Decision 空位的账户，组内对 Decision 1 和 2 分别按近期失败和响应时间调整优先级，同级沿用原路由顺序。跳过启动中、关闭中、等待清理、预留回收和跨进程占用退避中的 Worker。热账户均不可用时可按需冷启动。发送前取得 Worker 失败会释放租约，本次请求不再选择该账户，不写入模型冷却，也不占用订阅拒绝换号次数。固定账户、API key 范围和模型绑定仍按原规则生效。上游 `CreateDecision` 的 503 按模型和账户短暂退避，多账户集中出现 503 时限制重试。429 及其他错误沿用原有处理。
 - 模型 scope 冷却不改变账户状态，只影响对应请求的候选分类
 
 认证状态写回携带 `authGeneration` 与 `checkedAt`，仅应用账户对象、`authGeneration` 值与时间均匹配当前状态的结果；相同时间以 `ready` 为最终状态。模型访问和冷却写回携带 `modelAccessGeneration` 与 `checked_at`，仅应用 `modelAccessGeneration` 值匹配且时间不早于当前状态的结果；相同时间以 `verified` 为最终状态。失败写入的冷却以收到失败的时刻为检查时间，同范围已有更晚恢复的冷却时保留它。`verified` 表示该账户已经成功调用对应模型或能力。

@@ -522,6 +522,7 @@ func (service *trackedService) ApplyHotConfig(cfg config.Config) {
 	service.SetRequestPolicy(mapping, failover, failoverMode, cfg.MaxAccountSwitches)
 	if service.pool != nil {
 		service.pool.SetSubscriptionSwitches(cfg.SubscriptionSwitches)
+		service.pool.SetDecisionConcurrency(cfg.DecisionConcurrency)
 	}
 	switchInterval, _ := config.ParseAccountSwitchInterval(cfg.AccountSwitchInterval)
 	quotaLimit, quotaLimited, _ := config.ParseMaxQuotaSwitches(cfg.MaxQuotaSwitches)

@@ -1009,6 +1009,7 @@ func withAccountAttempts[T any](
 	var result T
 	var requestErr error
 	subscriptionFailures := 0
+	decision := selection.decisionIndex()
 	for attempt := 0; attempt < limit; attempt++ {
 		if selection.decision != nil {
 			if err := ctx.Err(); err != nil {
@@ -1024,8 +1025,17 @@ func withAccountAttempts[T any](
 			return result, err
 		}
 		accountID := lease.Account().ID
+		var started time.Time
+		if decision >= 0 {
+			started = time.Now()
+		}
 		result, requestErr = call(ContextWithAccountLease(ctx, lease), accountID)
 		cooldownScope := lease.CooldownScope(scope)
+		var decisionDelay time.Duration
+		var stopDecisionRetry bool
+		if decision >= 0 {
+			decisionDelay, stopDecisionRetry = s.pool.observeDecision(lease, decision, started, requestErr)
+		}
 		retryable := retryableAccountError(requestErr)
 		var stateErr error
 		if requestErr == nil {
@@ -1047,6 +1057,10 @@ func withAccountAttempts[T any](
 			stateErr = lease.ConfirmAuthenticationFailure(ctx, requestErr)
 		} else if denial := RestrictionDenial(requestErr); denial != nil {
 			stateErr = s.pool.MarkRestricted(accountID, denial)
+		} else if decisionDelay > 0 {
+			now := time.Now()
+			stateErr = s.pool.MarkCooldownIfGeneration(accountID, cooldownScope, lease.ModelAccessGeneration(), now, now.Add(decisionDelay), requestErr.Error())
+			retryable = !stopDecisionRetry
 		} else if retryable {
 			stateErr = s.markRetryableFailure(ctx, lease, cooldownScope, requestErr)
 		}

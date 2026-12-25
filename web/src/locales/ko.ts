@@ -581,6 +581,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': '상주 Worker 수',
   'settings.maxActiveWorkers': '최대 Worker 수',
   'settings.warmStartupConcurrency': 'Camoufox 동시 시작 수',
+  'settings.decisionConcurrency': '계정당 Decision 동시 요청 수',
+  'settings.decisionConcurrencyHelp':
+    'Decision 1과 2에 공통으로 적용됩니다(기본값 2). 일반 요청은 별도로 계산됩니다. 한도를 낮춰도 진행 중인 요청은 계속됩니다.',
   'settings.perAccountConcurrency': '계정당 일반 요청 동시 처리 수',
   'settings.disableRequestQueue': '요청 대기열 비활성화',
   'settings.disableRequestQueueHelp':
@@ -618,7 +621,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': '모델 및 프로토콜',
   'settings.workerCapacity': 'Worker 용량',
   'settings.workerCapacityHelp':
-    '슬라이더 양 끝은 상주 Worker 수와 최대 한도입니다. 상주 수는 시작 시 미리 준비해 유지하는 계정 수(0으로 설정하면 미리 시작하지 않고 요청 시 필요에 따라 시작한 뒤 유휴 시간 초과 후 종료), 최대 한도는 동시에 실행할 수 있는 Worker 수입니다. Camoufox 동시 시작 수는 동시에 콜드 스타트하는 Worker 수입니다. 계정당 동시 처리 한도는 일반 요청에 적용됩니다. Decision을 지원하는 계정마다 모든 Decision 모델이 공유하는 별도 슬롯이 2개 있습니다',
+    '슬라이더 양 끝은 상주 Worker 수와 최대 한도입니다. 상주 수는 시작 시 미리 준비해 유지하는 계정 수(0으로 설정하면 미리 시작하지 않고 요청 시 필요에 따라 시작한 뒤 유휴 시간 초과 후 종료), 최대 한도는 동시에 실행할 수 있는 Worker 수입니다. Camoufox 동시 시작 수는 동시에 콜드 스타트하는 Worker 수입니다. 계정당 동시 처리 한도는 일반 요청에 적용됩니다.',
   'settings.capacitySummary': '계정 {accounts}개로 일반 요청 최대 {requests}개 동시 처리',
   'settings.capacitySummaryOne': '계정 1개로 일반 요청 최대 {requests}개 동시 처리',
   'settings.accountOrderDrag': '{account} 드래그하여 순서 변경',

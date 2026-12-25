@@ -26,6 +26,8 @@ const (
 	camoufoxMaxActiveWorkers  = 10
 	defaultWarmConcurrency    = 5
 	defaultAccountConcurrency = 2
+	// DefaultDecisionConcurrency 是每个账号由 Decision 1 和 2 共用的默认槽位数。
+	DefaultDecisionConcurrency = 2
 )
 
 type configField struct {
@@ -48,6 +50,7 @@ var configFields = []configField{
 	intField("MAX_ACTIVE_WORKERS", func(c *Config) *int { return &c.MaxActiveWorkers }),
 	intField("WARM_STARTUP_CONCURRENCY", func(c *Config) *int { return &c.WarmStartupConcurrency }),
 	intField("PER_ACCOUNT_CONCURRENCY", func(c *Config) *int { return &c.PerAccountConcurrency }),
+	intField("DECISION_PER_ACCOUNT_CONCURRENCY", func(c *Config) *int { return &c.DecisionConcurrency }),
 	boolField("DISABLE_REQUEST_QUEUE", func(c *Config) *bool { return &c.DisableRequestQueue }),
 	textField("ROUTING_STRATEGY", func(c *Config) *string { return &c.RoutingStrategy }, strings.TrimSpace),
 	textField("ACCOUNT_ORDER", func(c *Config) *string { return &c.AccountOrder }, strings.TrimSpace),
@@ -236,6 +239,7 @@ type Config struct {
 	MaxActiveWorkers       int
 	WarmStartupConcurrency int
 	PerAccountConcurrency  int
+	DecisionConcurrency    int
 	DisableRequestQueue    bool
 	RoutingStrategy        string
 	AccountOrder           string
@@ -323,6 +327,7 @@ func Default() Config {
 		MaxActiveWorkers:       defaultMaxActiveWorkers,
 		WarmStartupConcurrency: defaultWarmConcurrency,
 		PerAccountConcurrency:  defaultAccountConcurrency,
+		DecisionConcurrency:    DefaultDecisionConcurrency,
 		RoutingStrategy:        "round-robin",
 		MaxAccountSwitches:     DefaultMaxAccountSwitches,
 		SubscriptionSwitches:   DefaultSubscriptionSwitches,
@@ -507,6 +512,12 @@ var configChecks = []configCheck{
 	{[]string{"PER_ACCOUNT_CONCURRENCY"}, func(c Config) error {
 		if c.PerAccountConcurrency <= 0 {
 			return fmt.Errorf("PER_ACCOUNT_CONCURRENCY 必须是正整数")
+		}
+		return nil
+	}},
+	{[]string{"DECISION_PER_ACCOUNT_CONCURRENCY"}, func(c Config) error {
+		if c.DecisionConcurrency <= 0 {
+			return fmt.Errorf("DECISION_PER_ACCOUNT_CONCURRENCY 必须是正整数")
 		}
 		return nil
 	}},

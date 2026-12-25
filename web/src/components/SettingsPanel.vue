@@ -106,6 +106,7 @@ const sections: {
       'max_active_workers',
       'warm_startup_concurrency',
       'per_account_concurrency',
+      'decision_per_account_concurrency',
       'disable_request_queue',
       'routing_strategy',
       'account_order',
@@ -815,6 +816,10 @@ async function saveConfig(): Promise<void> {
         effectiveMaxActiveWorkers.value,
       ),
       per_account_concurrency: effectivePerAccountConcurrency.value,
+      decision_per_account_concurrency: finiteNumber(
+        form.decision_per_account_concurrency,
+        props.config?.decision_per_account_concurrency ?? 2,
+      ),
       ...(adminPassword.value ? { admin_password: adminPassword.value } : {}),
     })
     resetForm(saved)
@@ -1198,6 +1203,24 @@ async function saveConfig(): Promise<void> {
                 </div>
                 <p class="text-xs text-gray-500">{{ capacitySummary }}</p>
               </div>
+            </SettingRow>
+            <SettingRow
+              :label="t('settings.decisionConcurrency')"
+              control-id="setting-decision-concurrency"
+              :description="t('settings.decisionConcurrencyHelp')"
+              effect="immediate"
+              :changed="changedFields.has('decision_per_account_concurrency')"
+              :env="environmentKey('decision_per_account_concurrency')"
+            >
+              <input
+                id="setting-decision-concurrency"
+                v-model.number="form.decision_per_account_concurrency"
+                type="number"
+                min="1"
+                step="1"
+                required
+                :class="inputClass"
+              />
             </SettingRow>
             <SettingRow
               :label="t('settings.disableRequestQueue')"
