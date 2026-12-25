@@ -582,6 +582,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': 'Warm workers',
   'settings.maxActiveWorkers': 'Peak worker limit',
   'settings.warmStartupConcurrency': 'Camoufox startup concurrency',
+  'settings.decisionConcurrency': 'Concurrent Decision requests per account',
+  'settings.decisionConcurrencyHelp':
+    'Decision 1 and 2 share this limit (default 2). Regular requests count separately. Lowering the limit lets active requests finish.',
   'settings.perAccountConcurrency': 'Concurrent regular requests per account',
   'settings.disableRequestQueue': 'Disable request queue',
   'settings.disableRequestQueueHelp':
@@ -619,7 +622,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': 'Models & protocols',
   'settings.workerCapacity': 'Worker capacity',
   'settings.workerCapacityHelp':
-    'The slider ends set warm Workers and the peak limit: warm Workers are the accounts preloaded and kept running (0 skips preloading, starts accounts on demand for requests, and closes them after idle timeout), and the peak limit is the most Workers running at once. Camoufox startup concurrency is how many Workers cold-start together. The per-account setting limits regular requests. Each eligible account has 2 extra slots shared by all Decision models',
+    'The slider ends set warm Workers and the peak limit: warm Workers are the accounts preloaded and kept running (0 skips preloading, starts accounts on demand for requests, and closes them after idle timeout), and the peak limit is the most Workers running at once. Camoufox startup concurrency is how many Workers cold-start together. The per-account setting limits regular requests.',
   'settings.capacitySummary':
     'Up to {requests} concurrent regular requests across {accounts} accounts',
   'settings.capacitySummaryOne': 'Up to {requests} concurrent regular requests on 1 account',

@@ -407,6 +407,7 @@
   "Omni 视频任务失败": "Omni Video Task failed",
   "Omni 视频输入图片删除失败": "Failed to delete Omni video input image",
   "PER_ACCOUNT_CONCURRENCY 必须是正整数": "PER_ACCOUNT_CONCURRENCY must be a positive integer",
+  "DECISION_PER_ACCOUNT_CONCURRENCY 必须是正整数": "DECISION_PER_ACCOUNT_CONCURRENCY must be a positive integer",
   "PREVIEW_LISTEN_ADDR 的端口不能与 LISTEN_ADDR 相同": "The port for PREVIEW_LISTEN_ADDR cannot be the same as LISTEN_ADDR",
   "PROXY 不能包含路径、查询参数或片段": "PROXY cannot contain path, query parameters, or fragment",
   "PROXY 必须是 http、https 或 socks5 URL": "PROXY must be an http, https, or socks5 URL",

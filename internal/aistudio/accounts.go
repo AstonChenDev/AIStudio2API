@@ -347,6 +347,7 @@ type Account struct {
 	runtime               accountRuntimeState
 	runtimeData           []byte
 	active                int // 普通与 Decision 租约总数，用于账户独占、文件锁、认证刷新与 Worker 回收
+	decisionHistory       [2]decisionHealth
 	activeDecisions       int // active 中使用独立 Decision 槽位的租约数
 	exclusive             bool
 	exclusiveWaiters      int
@@ -689,6 +690,8 @@ type AccountPool struct {
 	accounts              []*Account
 	byID                  map[string]*Account
 	resources             map[string]string
+	decisionPressure      [2]decisionPressure
+	decisionConcurrency   int
 	perAccountConcurrency int
 	routingStrategy       string
 	lastPickTime          time.Time
@@ -1259,8 +1262,9 @@ func NewAccountPool(accounts []*Account, perAccountConcurrency int) *AccountPool
 	p := &AccountPool{
 		accounts: append([]*Account(nil), accounts...), byID: make(map[string]*Account, len(accounts)),
 		resources: make(map[string]string), perAccountConcurrency: perAccountConcurrency, changed: make(chan struct{}),
-		routingStrategy: "round-robin",
-		lastUsed:        make(map[string]map[channelUseKey]time.Time),
+		decisionConcurrency: appconfig.DefaultDecisionConcurrency,
+		routingStrategy:     "round-robin",
+		lastUsed:            make(map[string]map[channelUseKey]time.Time),
 	}
 	p.SetSubscriptionSwitches(appconfig.DefaultSubscriptionSwitches)
 	for _, account := range p.accounts {
@@ -3989,9 +3993,12 @@ func (account *Account) regularActiveLocked() int {
 }
 
 // slotUsageLocked 让候选分类与实际选号按同一方法判断容量，调用方须持有 pool.mu。
-func (p *AccountPool) slotUsageLocked(account *Account, method string) (used, limit int) {
-	if method == decisionMethod {
-		return account.activeDecisions, decisionSlotsPerAccount
+func (p *AccountPool) slotUsageLocked(account *Account, selection *AccountSelection) (used, limit int) {
+	if selection.Method == decisionMethod {
+		if selection.decisionIndex() >= 0 {
+			return account.activeDecisions, p.decisionConcurrency
+		}
+		return account.activeDecisions, appconfig.DefaultDecisionConcurrency
 	}
 	return account.regularActiveLocked(), p.perAccountConcurrency
 }
@@ -4072,7 +4079,7 @@ func (p *AccountPool) classifyCandidatesLocked(
 		}
 		_, isWarm := warm[account.ID]
 		assistantBusy := p.assistantBusyLocked(account, selection)
-		used, limit := p.slotUsageLocked(account, selection.Method)
+		used, limit := p.slotUsageLocked(account, &selection)
 		switch {
 		case isWarm && !assistantBusy && !account.exclusive && account.exclusiveWaiters == 0 && account.authRefreshers == 0 && used == 0:
 			groups.WarmReady = append(groups.WarmReady, account.ID)
@@ -4110,6 +4117,13 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 	if selection.IgnoreQuotaCooldown {
 		sort.SliceStable(candidates, func(left, right int) bool {
 			return p.quotaHeadroomLocked(candidates[left], selection, now) > p.quotaHeadroomLocked(candidates[right], selection, now)
+		})
+	}
+	decision := selection.decisionIndex()
+	if decision >= 0 {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			return p.accounts[candidates[i].index].decisionHistory[decision].rank(now) <
+				p.accounts[candidates[j].index].decisionHistory[decision].rank(now)
 		})
 	}
 	if selection.PreferVerified {
@@ -4177,7 +4191,7 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 		if noQueue && proofPending && account.pendingProofs > 0 {
 			continue
 		}
-		used, limit := p.slotUsageLocked(account, selection.Method)
+		used, limit := p.slotUsageLocked(account, &selection)
 		if account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || used >= limit ||
 			candidate.channel == ChannelAssistant && account.assistantBusy {
 			continue
@@ -4193,11 +4207,24 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 		if candidate.channel != selection.PreferredChannel && p.preferredChannelOpenLocked(account, selection, now) {
 			continue
 		}
+		var probe *decisionPressure
+		if noQueue && decision >= 0 && selection.AccountID == "" {
+			pressure := &p.decisionPressure[decision]
+			if interval := pressure.probeInterval(&account.decisionHistory[decision], now); interval > 0 {
+				if now.Sub(pressure.lastProbe) < interval {
+					continue
+				}
+				probe = pressure
+			}
+		}
 		lease, err := p.checkoutLeaseLocked(account, selection, candidate.channel, now, &earliest)
 		if err != nil {
 			return nil, time.Time{}, false, err
 		}
 		if lease != nil {
+			if probe != nil {
+				probe.lastProbe = now
+			}
 			return lease, time.Time{}, true, nil
 		}
 	}
@@ -4251,7 +4278,7 @@ func (p *AccountPool) tryAcquireGroupLocked(indices []int, selection AccountSele
 			selection.ModelAccessScope != "" || selection.RequestSize <= 0) {
 			continue
 		}
-		used, limit := p.slotUsageLocked(account, pickedOpt.Method)
+		used, limit := p.slotUsageLocked(account, &pickedOpt)
 		if noQueue && pickedOpt.Method == "generateContent" && account.pendingProofs > 0 {
 			continue
 		}

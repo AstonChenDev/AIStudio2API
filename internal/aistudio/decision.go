@@ -11,10 +11,7 @@ import (
 	"strings"
 )
 
-const (
-	decisionMethod          = "createDecision"
-	decisionSlotsPerAccount = 2 // 所有 Decision 模型共享，独立于普通并发配置
-)
+const decisionMethod = "createDecision"
 
 // DecisionWorkerState 表示免排队选号时的 Worker 状态。未记录的账号可以按需冷启动。
 type DecisionWorkerState uint8

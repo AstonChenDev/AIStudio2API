@@ -560,6 +560,9 @@ export const messages = {
   'settings.warmWorkerLimit': '常驻 Worker 数',
   'settings.maxActiveWorkers': '峰值 Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox 启动并发',
+  'settings.decisionConcurrency': '单账户 Decision 并发',
+  'settings.decisionConcurrencyHelp':
+    'Decision 1 和 2 共享此上限，默认 2。普通请求单独计数。调低后，已开始的请求会继续执行。',
   'settings.perAccountConcurrency': '单账户普通请求并发',
   'settings.disableRequestQueue': '禁用请求排队',
   'settings.disableRequestQueueHelp': '目标模型没有空闲账户槽位时立即返回 HTTP 503。',
@@ -593,7 +596,7 @@ export const messages = {
   'settings.section.models': '模型与协议',
   'settings.workerCapacity': 'Worker 容量',
   'settings.workerCapacityHelp':
-    '滑块两端为常驻 Worker 数与峰值 Worker 上限：常驻数是服务启动后预热并保持运行的账户数（设为 0 时不预热，收到请求后按需启动并在空闲超时后关闭），峰值是高峰期最多同时运行的 Worker 数。Camoufox 启动并发是同时冷启动的 Worker 数。单账户并发设置只限制普通请求。每个支持 Decision 的账户另有 2 个并发名额，供所有 Decision 模型共用',
+    '滑块两端为常驻 Worker 数与峰值 Worker 上限：常驻数是服务启动后预热并保持运行的账户数（设为 0 时不预热，收到请求后按需启动并在空闲超时后关闭），峰值是高峰期最多同时运行的 Worker 数。Camoufox 启动并发是同时冷启动的 Worker 数。单账户并发设置只限制普通请求。',
   'settings.capacitySummary': '共 {accounts} 个账户，最多同时处理 {requests} 个普通请求',
   'settings.capacitySummaryOne': '共 1 个账户，最多同时处理 {requests} 个普通请求',
   'settings.accountOrderDrag': '拖动 {account} 调整顺序',

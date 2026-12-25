@@ -407,6 +407,7 @@
   "Omni 视频任务失败": "Omni 動画タスク失敗",
   "Omni 视频输入图片删除失败": "Omni 動画入力画像の削除失敗",
   "PER_ACCOUNT_CONCURRENCY 必须是正整数": "PER_ACCOUNT_CONCURRENCY は正の整数である必要があります",
+  "DECISION_PER_ACCOUNT_CONCURRENCY 必须是正整数": "DECISION_PER_ACCOUNT_CONCURRENCY は正の整数である必要があります",
   "PREVIEW_LISTEN_ADDR 的端口不能与 LISTEN_ADDR 相同": "PREVIEW_LISTEN_ADDR のポートを LISTEN_ADDR と同じにすることはできません",
   "PROXY 不能包含路径、查询参数或片段": "PROXY にパス、クエリ パラメータ、フラグメントを含めることはできません",
   "PROXY 必须是 http、https 或 socks5 URL": "PROXY は http、https、または socks5 URL である必要があります",

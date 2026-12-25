@@ -431,7 +431,8 @@ Camoufox 运行中与服务的 WebDriver BiDi 连接断开时，服务最多等 
 | `WARM_WORKER_LIMIT` | 常驻预热账户数 | `10`，Camoufox 后端 `5` |
 | `MAX_ACTIVE_WORKERS` | 活动 Worker 容量上限 | `20`，Camoufox 后端 `10` |
 | `WARM_STARTUP_CONCURRENCY` | 同时冷启动的 Camoufox Worker 数 | `5` |
-| `PER_ACCOUNT_CONCURRENCY` | 单账号普通请求并发上限，另有 2 个固定的 Decision 槽位 | `2` |
+| `PER_ACCOUNT_CONCURRENCY` | 单账号普通请求并发上限 | `2` |
+| `DECISION_PER_ACCOUNT_CONCURRENCY` | 每个账号的 Decision 1 和 2 共用的并发上限，必须是正整数 | `2` |
 | `ROUTING_STRATEGY` | 账户选择策略 | `round-robin` |
 | `ACCOUNT_ORDER` | `fill-first` 的账户顺序 | 空 |
 | `MAX_ACCOUNT_SWITCHES` | 普通失败的换号次数上限 | `3` |
@@ -541,7 +542,7 @@ Camoufox 运行中与服务的 WebDriver BiDi 连接断开时，服务最多等 
 | `auth_states` | 下一次启动生成服务时使用的账户目录 |
 | `proxy` | 保存后立即作用于新请求的默认代理，账户有在途请求时待在途请求结束后切换 Worker |
 | `init_timeout`、`request_timeout` | 保存后立即作用于新请求的初始化与请求超时 |
-| `warm_worker_limit`、`max_active_workers`、`warm_startup_concurrency`、`per_account_concurrency` | 保存后立即作用于当前生成服务的容量参数 |
+| `warm_worker_limit`、`max_active_workers`、`warm_startup_concurrency`、`per_account_concurrency`、`decision_per_account_concurrency` | 保存后立即作用于当前生成服务的容量参数 |
 | `waa_backend` | 下一次启动生成服务时使用的 WAA 后端 |
 | `upstream_channels`、`build_native_nonstream` | 保存后立即作用于新请求的上游通道配置 |
 | `camoufox_headed`、`camoufox_browser_mode` | 保存后作用于下一次新请求的 Camoufox 可见窗口与浏览器实例方式，账户有在途请求时待在途请求结束后切换 |
@@ -701,7 +702,9 @@ POST /api/control/start
 并发与 Cookie：
 
 - 并发槽位、Worker 与 WAA 按账户共享
-- 每个账号有 `PER_ACCOUNT_CONCURRENCY` 个普通槽位和 2 个独立的 Decision 槽位。按 `AccountSelection.Method` 分配，所有 `createDecision` 请求共用后者。热更新普通并发上限只影响普通槽位。
+- 每个账号有 `PER_ACCOUNT_CONCURRENCY` 个普通槽位。Decision 1 和 2 另共享 `DECISION_PER_ACCOUNT_CONCURRENCY` 个槽位。热更新不取消在途请求，提高上限时唤醒等待者。旧客户端保存配置时省略新字段会保留原值。
+- `decision_policy.go` 只处理 Decision 1 和 2。两者各自维护进程内的调度记录。每个账号按模型记录最近的 503 和成功耗时，90 秒无新记录后失效。同一就绪级别内，最近遇到 503 的账号排在末尾，成功至少两次且耗时指数移动平均超过 2 秒的账号排在正常账号之后。相同级别沿用原有调度顺序。
+- 上游 `CreateDecision` 返回 503 时，按账号与模型分别冷却 2、4、8、16、30 秒，成功重置，遵守更长的上游等待时间。某模型 3 秒内有 12 个不同账号返回 503 且没有成功时，后续该模型的 503 暂停换号，仍可按配置切换备用模型。免排队自动选号优先使用近期成功过的账号。压力期间，对近期失败的账号和没有成功记录的账号，距离上次探测至少要分别过 2 秒和 500 毫秒才会再次放行。近期成功且没有新失败的账号正常接单。没有合格账号就立即返回 503。一次成功或 3 秒没有新 503 即解除限制。429 和本地无槽位不计入 503。
 - 两类租约合计为账户的活动请求数。首个请求获取跨进程文件锁，最后一个请求释放。独占操作、认证刷新及 Worker 回收均检查两类租约。
 - WAA proof 由账号 worker 串行生成，`GenerateContent` 由同一 Camoufox Worker 的页面并发发送并流式读取（`WAA_BACKEND=spidermonkey` 时由账户 runtime 的 Go HTTP 发送）
 - 请求前使用 Worker 当前 Cookie 生成 Authorization，响应头到达后把 Worker Cookie 原子同步到账户持久状态；其他 MakerSuite HTTP 响应的 Cookie 在响应头到达时与最新账户状态合并

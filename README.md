@@ -590,7 +590,7 @@ curl http://127.0.0.1:2048/v1beta/decisions \
 - `input` 接受字符串或 Interactions 内容块，图片、音频、视频与 PDF 以 `data`（Base64）或 `uri`（HTTPS 链接或本服务 Files API 的文件）给出并写明 `mime_type`，视频也可以是 YouTube 链接
 - Google Gen AI SDK 以 `client.decisions.create` 调用
 
-`POST /v1beta/decisions` 支持模型故障转移。例如，在 `MODEL_FAILOVER` 中加入 `gemini-decision-2:gemini-decision-1`，并将 `MODEL_FAILOVER_MODE` 设为 `first`。源模型首次遇到无可用槽位、上游限流等可转移错误时，服务会用原输入和问题调用备用模型。默认的 `final` 模式会先完成源模型的账户重试。每个账户的两个 Decision 槽位由所有决策模型共享，免排队时两侧都没有空位仍返回 HTTP 503。
+`POST /v1beta/decisions` 支持模型故障转移。例如，在 `MODEL_FAILOVER` 中加入 `gemini-decision-2:gemini-decision-1`，并将 `MODEL_FAILOVER_MODE` 设为 `first`。源模型首次遇到无可用槽位、上游限流等可转移错误时，服务会用原输入和问题调用备用模型。默认的 `final` 模式会先完成源模型的账户重试。Decision 1 和 2 共用每个账户的决策槽位，默认 2 个。免排队时两侧都没有空位仍返回 HTTP 503。
 
 `gemini-decision-1` 在 AI Studio 官网中隐藏：官网 Playground 选这个模型时只显示示例应用，不能直接对话；本服务可以直接使用，每次使用在运行日志中提醒。
 
@@ -708,7 +708,8 @@ cp .env.example .env
 | `WARM_WORKER_LIMIT` | `10`，Camoufox 后端 `5` | 常驻预热账户数，`0` 为不预热、在首个请求到达时按需启动 Worker |
 | `MAX_ACTIVE_WORKERS` | `20`，Camoufox 后端 `10` | 高峰期最多同时运行的 Worker 数 |
 | `WARM_STARTUP_CONCURRENCY` | `5` | 预热与按需扩容时同时启动的 Camoufox Worker 数（预热本机准备并行，同一出口的页面导航逐个错开，不同出口并行）；`WAA_BACKEND=spidermonkey` 时不限制 |
-| `PER_ACCOUNT_CONCURRENCY` | `2` | 单账号普通请求并发上限。所有 Decision 模型在每个账号上另共享 2 个专用槽位 |
+| `PER_ACCOUNT_CONCURRENCY` | `2` | 单账号普通请求并发上限 |
+| `DECISION_PER_ACCOUNT_CONCURRENCY` | `2` | 每个账号的 Decision 1 和 2 共用的并发上限，取正整数，可在设置的「容量」页调整 |
 | `DISABLE_REQUEST_QUEUE` | `false` | 禁用排队。常规选号没有空位时，Playground 生成可再尝试一个已过退避期的同模型套餐受限账号。没有合格空位时立即返回 HTTP 503 |
 | `ROUTING_STRATEGY` | `round-robin` | `round-robin` 按最久未用在可用账户间轮询（不因附件固定账户）；`fill-first` 按顺序优先复用 |
 | `ACCOUNT_ORDER` | 空 | `fill-first` 依次使用的账户，逗号分隔，未列出的账户排在后面并按 ID 排序；也可在设置页调整 |
@@ -798,7 +799,8 @@ cp .env.example .env
 - `WARM_WORKER_LIMIT`：常驻预热规模，`0` 为按需启动，调高时补足预热
 - `MAX_ACTIVE_WORKERS`：峰值 Worker 上限，调低时关闭多出的空闲 Worker
 - `WARM_STARTUP_CONCURRENCY`：同时冷启动的 Camoufox Worker 数
-- `PER_ACCOUNT_CONCURRENCY` 控制单账户的普通请求并发。每个支持 `createDecision` 的账户另有 2 个固定的 Decision 槽位，供 `gemini-decision-1`、`gemini-decision-2` 等模型共用。两类槽位互不借用。一次请求中的多个问题只占一个槽位。
+- `PER_ACCOUNT_CONCURRENCY` 控制单账户的普通请求并发。`DECISION_PER_ACCOUNT_CONCURRENCY` 单独控制每个账户上 `gemini-decision-1` 和 `gemini-decision-2` 共用的槽位。保存后立即生效，调低时已有请求可正常完成。一次请求中的多个问题只占一个槽位。
+- Decision 1 和 2 分别记录短期响应时间和上游 503。近期失败和持续偏慢的账户会降低优先级。上游 503 首次冷却 2 秒，连续失败逐步延长至 30 秒。上游指定更长等待时遵从其要求。多个账户集中返回 503 时减少重试，429 仍按额度规则处理。
 - 启用 `DISABLE_REQUEST_QUEUE` 时，Decision 优先选择 Worker 已就绪且有 Decision 空位的账户，再按需冷启动。发送前拿不到 Worker 就立即换到其他合格账户，不等待空位。所有合格账户都无法接单时返回 HTTP 503。指定账户的请求只尝试该账户。
 
 ### 端口配置

@@ -590,6 +590,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.warmWorkerLimit': 'Workers préchauffés',
   'settings.maxActiveWorkers': 'Limite de workers en pointe',
   'settings.warmStartupConcurrency': 'Démarrages Camoufox simultanés',
+  'settings.decisionConcurrency': 'Requêtes Decision simultanées par compte',
+  'settings.decisionConcurrencyHelp':
+    'Decision 1 et 2 partagent cette limite (2 par défaut). Les requêtes ordinaires sont comptées séparément. Réduire la limite laisse les requêtes en cours se terminer.',
   'settings.perAccountConcurrency': 'Requêtes ordinaires simultanées par compte',
   'settings.disableRequestQueue': 'Désactiver la file des requêtes',
   'settings.disableRequestQueueHelp':
@@ -627,7 +630,7 @@ export const messages: Record<TranslationKey, string> = {
   'settings.section.models': 'Modèles et protocoles',
   'settings.workerCapacity': 'Capacité des Workers',
   'settings.workerCapacityHelp':
-    'Les extrémités du curseur fixent les Workers préchargés et la limite de pointe : les Workers préchargés sont les comptes chargés au démarrage et maintenus actifs (0 désactive le préchargement : les comptes démarrent à la demande lors des requêtes puis se ferment après inactivité), la limite de pointe est le nombre maximal de Workers simultanés. La simultanéité de démarrage Camoufox indique combien de Workers démarrent à froid ensemble. La limite par compte concerne les requêtes ordinaires. Tous les modèles Decision se partagent 2 places supplémentaires par compte compatible',
+    'Les extrémités du curseur fixent les Workers préchargés et la limite de pointe : les Workers préchargés sont les comptes chargés au démarrage et maintenus actifs (0 désactive le préchargement : les comptes démarrent à la demande lors des requêtes puis se ferment après inactivité), la limite de pointe est le nombre maximal de Workers simultanés. La simultanéité de démarrage Camoufox indique combien de Workers démarrent à froid ensemble. La limite par compte concerne les requêtes ordinaires.',
   'settings.capacitySummary':
     "Jusqu'à {requests} requêtes ordinaires simultanées sur {accounts} comptes",
   'settings.capacitySummaryOne': "Jusqu'à {requests} requêtes ordinaires simultanées sur 1 compte",

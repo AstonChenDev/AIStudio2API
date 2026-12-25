@@ -220,3 +220,27 @@ func TestCamoufoxAdvancedConfigLoadSaveAndInvalid(t *testing.T) {
 		t.Fatalf("invalid = %v", invalidKeys)
 	}
 }
+
+func TestDecisionConcurrencyConfig(t *testing.T) {
+	const key = "DECISION_PER_ACCOUNT_CONCURRENCY"
+	path := writeTestEnv(t, "PER_ACCOUNT_CONCURRENCY=4\n")
+	cfg, err := Load(path)
+	if err != nil || cfg.DecisionConcurrency != 2 || cfg.PerAccountConcurrency != 4 {
+		t.Fatalf("legacy settings: %d/%d %v", cfg.DecisionConcurrency, cfg.PerAccountConcurrency, err)
+	}
+	cfg.DecisionConcurrency = 3
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(key, "5")
+	cfg, err = Load(path)
+	if err != nil || cfg.DecisionConcurrency != 5 {
+		t.Fatalf("environment: %d %v", cfg.DecisionConcurrency, err)
+	}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readTestEnv(t, path), key+"=3\n") {
+		t.Fatal("environment override replaced saved limit")
+	}
+}
